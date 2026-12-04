@@ -159,15 +159,43 @@ pub async fn search_mods(app: AppHandle, params: SearchParams) -> Result<SearchR
             .map_err(|e| e.to_string())?;
 
         let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-        let list_resp: ModListResponse = serde_json::from_slice(&bytes).map_err(|e| {
+
+        // /api/search returns latest_release as a string ID, not a full object.
+        // Parse only what we need: pagination + ordered list of mod names.
+        #[derive(serde::Deserialize)]
+        struct SearchEntry { name: String }
+        #[derive(serde::Deserialize)]
+        struct SearchResp {
+            pagination: Pagination,
+            results: Vec<SearchEntry>,
+        }
+        let search_resp: SearchResp = serde_json::from_slice(&bytes).map_err(|e| {
             let preview = String::from_utf8_lossy(&bytes[..bytes.len().min(500)]);
             format!("Ошибка парсинга: {} | Ответ: {}", e, preview)
         })?;
 
-        return Ok(SearchResult {
-            pagination: list_resp.pagination,
-            results: list_resp.results,
-        });
+        let pagination = search_resp.pagination;
+        let names: Vec<String> = search_resp.results.into_iter().map(|e| e.name).collect();
+
+        if names.is_empty() {
+            return Ok(SearchResult { pagination, results: vec![] });
+        }
+
+        // Fetch full mod data (with latest_release as object) via namelist
+        let namelist = names.join(",");
+        let api_url = format!("{}?namelist={}&page_size=max", MODS_API, urlencoding::encode(&namelist));
+        let api_bytes = client.get(&api_url).send().await.map_err(|e| e.to_string())?
+            .bytes().await.map_err(|e| e.to_string())?;
+        let api_resp: NamelistResponse = serde_json::from_slice(&api_bytes).map_err(|e| {
+            format!("Ошибка парсинга namelist: {}", e)
+        })?;
+
+        // Reorder to match search result order
+        let mut map: std::collections::HashMap<String, ModEntry> = api_resp.results
+            .into_iter().map(|m| (m.name.clone(), m)).collect();
+        let ordered: Vec<ModEntry> = names.iter().filter_map(|n| map.remove(n)).collect();
+
+        return Ok(SearchResult { pagination, results: ordered });
     }
 
     // --- Public fallback: scrape HTML portal + fetch JSON via namelist ---
@@ -383,10 +411,7 @@ pub async fn download_mod(
 
     let username = settings.username.clone().unwrap_or_default();
     let token = settings.token.clone().unwrap_or_default();
-
-    if username.is_empty() || token.is_empty() {
-        return Err("Требуется авторизация. Укажите username и token в настройках.".to_string());
-    }
+    let has_auth = !username.is_empty() && !token.is_empty();
 
     let download_path = settings
         .download_path
@@ -396,10 +421,21 @@ pub async fn download_mod(
     let dest_dir = PathBuf::from(&download_path);
     std::fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
 
-    let url = format!(
-        "{}{}?username={}&token={}",
-        MODS_BASE, params.download_url, username, token
-    );
+    let url = if has_auth {
+        format!(
+            "{}{}?username={}&token={}",
+            MODS_BASE, params.download_url, username, token
+        )
+    } else {
+        // Use re146.dev mirror — no auth needed
+        // file_name looks like "alien-biomes_0.8.1.zip", extract version from it
+        let version = params.file_name
+            .trim_end_matches(".zip")
+            .rsplit('_')
+            .next()
+            .unwrap_or("");
+        format!("https://mods-storage.re146.dev/{}/{}.zip", params.mod_name, version)
+    };
 
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::limited(10))
@@ -416,6 +452,9 @@ pub async fn download_mod(
         let body = resp.text().await.unwrap_or_default();
         if status.as_u16() == 403 || body.contains("login") {
             return Err("Неверный username или token. Проверьте настройки.".to_string());
+        }
+        if status.as_u16() == 404 && !has_auth {
+            return Err("Мод не найден на зеркале re146.dev. Возможно, версия слишком новая — попробуйте позже.".to_string());
         }
         return Err(format!("Ошибка скачивания: HTTP {}", status));
     }
@@ -531,6 +570,79 @@ pub async fn set_credentials(app: AppHandle, creds: Credentials) -> Result<(), S
     settings.token = Some(creds.token);
     save_settings(&app, &settings);
     Ok(())
+}
+
+/// Login to factorio.com with username+password and retrieve a service token.
+/// The account is FREE — no game purchase required.
+/// Uses https://auth.factorio.com/api-login (official Factorio Web Auth API).
+#[tauri::command]
+pub async fn factorio_login(
+    app: AppHandle,
+    username: String,
+    password: String,
+) -> Result<Credentials, String> {
+    let client = make_client();
+
+    let resp = client
+        .post("https://auth.factorio.com/api-login")
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body(format!(
+            "username={}&password={}&api_version=4",
+            urlencoding::encode(&username),
+            urlencoding::encode(&password)
+        ))
+        .send()
+        .await
+        .map_err(|e| format!("Ошибка соединения с Factorio: {}", e))?;
+
+    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+    let json: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|_| "Неожиданный ответ от сервера Factorio".to_string())?;
+
+    // api_version >= 4: success → { "data": { "token": "...", "username": "..." }, "status": 200 }
+    // error → { "error": "login-failed", "message": "...", "status": 401 }
+    if let Some(err) = json.get("error").and_then(|v| v.as_str()) {
+        let msg = json
+            .get("message")
+            .and_then(|v| v.as_str())
+            .unwrap_or(err);
+        return Err(match err {
+            "login-failed" => "login-failed".to_string(),
+            "email-authentication-required" => "email-auth-required".to_string(),
+            _ => format!("Ошибка входа: {}", msg),
+        });
+    }
+
+    let token = json
+        .pointer("/data/token")
+        .and_then(|v| v.as_str())
+        .or_else(|| {
+            // api_version <= 1 returns array [token]
+            json.get("data")
+                .and_then(|v| v.as_array())
+                .and_then(|a| a.first())
+                .and_then(|v| v.as_str())
+        })
+        .ok_or("Токен не найден в ответе сервера.")?
+        .to_string();
+
+    let returned_username = json
+        .pointer("/data/username")
+        .and_then(|v| v.as_str())
+        .unwrap_or(&username)
+        .to_string();
+
+    // Save credentials automatically
+    let creds = Credentials {
+        username: returned_username.clone(),
+        token: token.clone(),
+    };
+    let mut settings = load_settings(&app);
+    settings.username = Some(returned_username);
+    settings.token = Some(token);
+    save_settings(&app, &settings);
+
+    Ok(creds)
 }
 
 #[tauri::command]
@@ -689,6 +801,166 @@ pub async fn get_factorio_versions() -> Result<Vec<String>, String> {
     };
 
     Ok(versions)
+}
+
+/// Scan the mods folder and return info about every installed .zip mod
+#[tauri::command]
+pub async fn scan_installed_mods(app: AppHandle) -> Result<Vec<crate::api::InstalledMod>, String> {
+    use std::io::Read;
+
+    let settings = load_settings(&app);
+    let mods_dir = settings
+        .download_path
+        .unwrap_or_else(default_factorio_mods_path);
+    let dir = std::path::Path::new(&mods_dir);
+
+    if !dir.exists() {
+        return Ok(vec![]);
+    }
+
+    let entries = std::fs::read_dir(dir).map_err(|e| e.to_string())?;
+    let mut installed: Vec<crate::api::InstalledMod> = Vec::new();
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let file_name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+
+        if path.extension().and_then(|e| e.to_str()) != Some("zip") {
+            continue;
+        }
+
+        let file_size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+
+        // Open ZIP and read info.json
+        let file = match std::fs::File::open(&path) {
+            Ok(f) => f,
+            Err(_) => continue,
+        };
+        let mut archive = match zip::ZipArchive::new(file) {
+            Ok(a) => a,
+            Err(_) => continue,
+        };
+
+        // info.json is usually at <mod-name>_<version>/info.json
+        let info_json_name = (0..archive.len())
+            .find_map(|i| {
+                let f = archive.by_index(i).ok()?;
+                let n = f.name().to_string();
+                if n.ends_with("/info.json") || n == "info.json" { Some(n) } else { None }
+            });
+
+        let info_name = match info_json_name {
+            Some(n) => n,
+            None => continue,
+        };
+
+        let mut info_file = match archive.by_name(&info_name) {
+            Ok(f) => f,
+            Err(_) => continue,
+        };
+        let mut contents = String::new();
+        if info_file.read_to_string(&mut contents).is_err() {
+            continue;
+        }
+
+        let json: serde_json::Value = match serde_json::from_str(&contents) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+
+        let name = json.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let version = json.get("version").and_then(|v| v.as_str()).unwrap_or("").to_string();
+
+        if name.is_empty() || version.is_empty() {
+            continue;
+        }
+
+        let title = json.get("title").and_then(|v| v.as_str()).map(str::to_string);
+        let factorio_version = json.get("factorio_version").and_then(|v| v.as_str()).map(str::to_string);
+        let author = json.get("author").and_then(|v| v.as_str()).map(str::to_string);
+        let dependencies = json.get("dependencies").and_then(|v| v.as_array()).map(|arr| {
+            arr.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()
+        });
+
+        installed.push(crate::api::InstalledMod {
+            name,
+            version,
+            title,
+            factorio_version,
+            author,
+            dependencies,
+            file_name,
+            file_size,
+        });
+    }
+
+    installed.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(installed)
+}
+
+/// Given a list of dependency strings from info.json, return the ones that are not installed
+#[tauri::command]
+pub async fn check_mod_dependencies(
+    app: AppHandle,
+    dependencies: Vec<String>,
+) -> Result<Vec<crate::api::MissingDep>, String> {
+    // Parse all installed mods' names
+    let installed = scan_installed_mods(app).await?;
+    let installed_names: std::collections::HashSet<String> = installed.iter().map(|m| m.name.clone()).collect();
+
+    let mut missing: Vec<crate::api::MissingDep> = Vec::new();
+
+    for dep_str in &dependencies {
+        let s = dep_str.trim();
+
+        // Skip base game and core
+        // Format examples:
+        //   "base >= 1.1"  — required
+        //   "? alien-biomes >= 0.6"  — optional
+        //   "! some-mod"   — incompatible (not needed)
+        //   "(?) some-mod" — optional (alternate notation)
+
+        let is_optional = s.starts_with('?') || s.starts_with("(?)");
+        let is_incompatible = s.starts_with('!');
+
+        if is_incompatible {
+            continue; // incompatibilities are not dependencies
+        }
+
+        // Strip leading sigils: ?, (?), ~
+        let stripped = s
+            .trim_start_matches("(?)")
+            .trim_start_matches('?')
+            .trim_start_matches('~')
+            .trim();
+
+        // Split on first space or ">=" / "<=" / ">" / "<" / "="
+        let parts: Vec<&str> = stripped.splitn(2, |c: char| c == ' ' || c == '>').collect();
+        let dep_name = parts[0].trim().to_string();
+
+        if dep_name == "base" || dep_name == "core" || dep_name.is_empty() {
+            continue;
+        }
+
+        if !installed_names.contains(&dep_name) {
+            // Extract required version if present
+            let required_version = if stripped.contains(">=") {
+                stripped.splitn(2, ">=").nth(1).map(|s| s.trim().to_string())
+            } else if stripped.contains('>') {
+                stripped.splitn(2, '>').nth(1).map(|s| s.trim().to_string())
+            } else {
+                None
+            };
+
+            missing.push(crate::api::MissingDep {
+                name: dep_name,
+                required_version,
+                is_optional,
+            });
+        }
+    }
+
+    Ok(missing)
 }
 
 #[tauri::command]

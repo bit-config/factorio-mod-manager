@@ -9,16 +9,20 @@ import "./style.css";
 const state = {
   page: 1, pageSize: 20, query: "", sort: "most_downloads",
   category: "all", tag: "", version: "", totalPages: 1, totalCount: 0,
-  loading: false, downloading: {}, selectedMod: null,
+  loading: false,
+  // Key format: "modName" for quick-download, "modName::version" for release buttons
+  downloading: {},
+  selectedMod: null,
   view: "browse", downloadPath: "",
   credentials: { username: "", token: "" },
-  steamcmd: { installed: false, path: null },
-  steamMethod: "steam",
+  loginTab: "password",
   categories: [],
   tags: [],
   versions: [],
   translationCache: {},
-  translating: false,
+  installedMods: [],
+  installedLoading: false,
+  installedError: null,
 };
 
 const ASSETS_BASE = "https://assets-mod.factorio.com";
@@ -32,17 +36,11 @@ async function init() {
   await fetchMods();
 
   await listen("download-progress", (event) => {
-    const { mod_name, percent, status } = event.payload;
-    state.downloading[mod_name] = { percent, status };
+    const { mod_name, version, percent, status } = event.payload;
+    // Update both the mod-level key and the versioned key
+    state.downloading[mod_name] = { percent, status, version };
+    if (version) state.downloading[`${mod_name}::${version}`] = { percent, status };
     updateDownloadUI(mod_name);
-  });
-
-  await listen("steam-download-progress", (event) => {
-    const { mod_name, percent, status, message } = event.payload;
-    state.downloading[mod_name] = { percent, status, message };
-    updateDownloadUI(mod_name);
-    if (status === "done") showToast(t("downloaded_toast", mod_name), message);
-    if (status === "error") setTimeout(() => alert(`SteamCMD:\n${message}`), 100);
   });
 }
 
@@ -50,7 +48,6 @@ async function loadSettings() {
   try {
     state.downloadPath = await invoke("get_download_path");
     state.credentials = await invoke("get_credentials");
-    state.steamcmd = await invoke("steamcmd_status");
   } catch (e) { console.error(e); }
 }
 
@@ -74,9 +71,7 @@ async function loadTags() {
   try {
     const raw = await invoke("get_tags");
     state.tags = raw.map(tag => ({ id: tag.id, label: tag.label }));
-  } catch (e) {
-    state.tags = [];
-  }
+  } catch (e) { state.tags = []; }
 }
 
 async function loadVersions() {
@@ -124,21 +119,22 @@ function handleClick(e) {
     case "clear-search":     clearSearch(); break;
     case "open-mod":         openModDetail(val); break;
     case "quick-download":   e.stopPropagation(); quickDownload(val); break;
-    case "download-release": downloadRelease(el.dataset.name, el.dataset.url, el.dataset.file, el.dataset.sha1); break;
+    case "download-release": downloadRelease(el.dataset.name, el.dataset.url, el.dataset.file, el.dataset.sha1, el.dataset.version); break;
     case "close-modal":      closeModal(); break;
     case "modal-backdrop":   if (e.target === el) closeModal(); break;
+    case "set-login-tab":    state.loginTab = val; renderApp(); break;
+    case "login-factorio":   loginFactorio(); break;
+    case "logout-factorio":  logoutFactorio(); break;
     case "save-credentials": saveCredentials(); break;
     case "toggle-token":     toggleTokenVisibility(); break;
     case "save-path":        savePath(); break;
     case "browse-path":      browsePath(); break;
     case "open-folder":      openDownloadFolder(); break;
     case "reset-path":       resetPath(); break;
-    case "set-method":       setDownloadMethod(val); break;
-    case "install-steamcmd": installSteamCmd(); break;
-
     case "open-external":    shellOpen(val).catch(console.error); break;
     case "set-lang":         changeLang(val); break;
     case "retry-fetch":      fetchMods(); break;
+    case "refresh-installed": loadInstalledMods(); break;
   }
 }
 
@@ -167,6 +163,7 @@ function renderApp() {
         </div>
         <nav class="topbar-nav">
           <button class="nav-btn ${state.view === "browse" ? "active" : ""}" data-action="nav" data-val="browse">${t("nav_mods")}</button>
+          <button class="nav-btn ${state.view === "installed" ? "active" : ""}" data-action="nav" data-val="installed">${t("nav_installed")}</button>
           <button class="nav-btn ${state.view === "settings" ? "active" : ""}" data-action="nav" data-val="settings">${t("nav_settings")}</button>
         </nav>
         <div class="topbar-right">
@@ -183,7 +180,7 @@ function renderApp() {
         </div>
       </header>
       <main class="main-content" id="main-content">
-        ${state.view === "browse" ? renderBrowseView() : renderSettingsView()}
+        ${state.view === "browse" ? renderBrowseView() : state.view === "installed" ? renderInstalledView() : renderSettingsView()}
       </main>
     </div>
     <div id="mod-modal" class="modal-overlay hidden" data-action="modal-backdrop">
@@ -287,70 +284,75 @@ function renderSkeleton() {
 }
 
 function renderSettingsView() {
-  const scInstalled = state.steamcmd.installed;
+  const loggedIn = !!state.credentials.username;
   return `
     <div class="settings-view">
       <h2>${t("settings_title")}</h2>
-      <div class="settings-card">
-        <h3>${t("download_method")}</h3>
-        <p class="settings-hint">${t("method_hint")}</p>
-        <div class="method-toggle">
-          <button class="method-btn ${state.steamMethod === "factorio" ? "active" : ""}"
-            data-action="set-method" data-val="factorio">
-            <span class="method-icon">🏭</span>
-            <span class="method-label">${t("method_factorio_label")}</span>
-            <span class="method-desc">${t("method_factorio_desc")}</span>
-          </button>
-          <button class="method-btn ${state.steamMethod === "steam" ? "active" : ""}"
-            data-action="set-method" data-val="steam">
-            <span class="method-icon">🎮</span>
-            <span class="method-label">${t("method_steam_label")}</span>
-            <span class="method-desc">${t("method_steam_desc")}</span>
-          </button>
-        </div>
-      </div>
 
-      ${state.steamMethod === "factorio" ? `
       <div class="settings-card">
         <h3>${t("factorio_account")}</h3>
-        <p class="settings-hint">
-          ${t("factorio_hint")} <code>player-data.json</code>.<br>
-          ${t("factorio_hint2")} <code>%APPDATA%\\Factorio\\player-data.json</code>
-        </p>
-        <div class="form-group">
-          <label>${t("username_label")}</label>
-          <input type="text" id="creds-username" class="text-input"
-            placeholder="${t("username_placeholder")}"
-            value="${escapeHtml(state.credentials.username || "")}" />
-        </div>
-        <div class="form-group">
-          <label>${t("token_label")}</label>
-          <input type="password" id="creds-token" class="text-input"
-            placeholder="${t("token_placeholder")}"
-            value="${escapeHtml(state.credentials.token || "")}" />
-          <button class="toggle-token-btn" data-action="toggle-token">👁</button>
-        </div>
-        <div class="btn-row">
-          <button class="btn-primary" data-action="save-credentials">${t("save")}</button>
-          ${state.credentials.username
-            ? `<span class="saved-badge">✓ ${escapeHtml(state.credentials.username)}</span>` : ""}
-        </div>
-      </div>
-      ` : `
-      <div class="settings-card">
-        <h3>${t("steamcmd_title")}</h3>
-        <p class="settings-hint">${t("steamcmd_hint")}</p>
-        <div class="steamcmd-status ${scInstalled ? "ok" : "warn"}">
-          ${scInstalled
-            ? `<span>${t("steamcmd_installed")}</span><small>${escapeHtml(state.steamcmd.path || "")}</small>`
-            : `<span>${t("steamcmd_not_installed")}</span>`}
-        </div>
-        <button class="btn-primary" id="install-steamcmd-btn" data-action="install-steamcmd">
-          ${scInstalled ? t("steamcmd_reinstall") : t("steamcmd_install")}
-        </button>
 
+        ${loggedIn ? `
+          <div class="login-status ok">
+            <span>✓ ${t("logged_in_as")} <strong>${escapeHtml(state.credentials.username)}</strong></span>
+            <button class="btn-secondary btn-sm" data-action="logout-factorio">${t("logout")}</button>
+          </div>
+        ` : `
+          <p class="settings-hint">${t("factorio_hint_free")}</p>
+        `}
+
+        <div class="login-tabs">
+          <button class="login-tab ${state.loginTab !== "token" ? "active" : ""}"
+            data-action="set-login-tab" data-val="password">${t("login_tab_password")}</button>
+          <button class="login-tab ${state.loginTab === "token" ? "active" : ""}"
+            data-action="set-login-tab" data-val="token">${t("login_tab_token")}</button>
+        </div>
+
+        ${state.loginTab === "token" ? `
+          <div class="form-group">
+            <label>${t("username_label")}</label>
+            <input type="text" id="creds-username" class="text-input"
+              placeholder="${t("username_placeholder")}"
+              value="${escapeHtml(state.credentials.username || "")}" />
+          </div>
+          <div class="form-group">
+            <label>${t("token_label")}</label>
+            <input type="password" id="creds-token" class="text-input"
+              placeholder="${t("token_placeholder")}"
+              value="${escapeHtml(state.credentials.token || "")}" />
+            <button class="toggle-token-btn" data-action="toggle-token">👁</button>
+            <small class="field-hint">${t("token_hint")}</small>
+          </div>
+          <p class="settings-hint" style="margin-top:10px">
+            ${t("token_where")}
+            <a class="settings-link" href="#" data-action="open-external"
+              data-val="https://factorio.com/profile">${t("token_profile_link")}</a>
+          </p>
+          <div class="btn-row">
+            <button class="btn-primary" data-action="save-credentials">${t("save")}</button>
+          </div>
+        ` : `
+          <div class="form-group">
+            <label>${t("login_username_label")}</label>
+            <input type="text" id="login-username" class="text-input"
+              placeholder="${t("login_username_placeholder")}"
+              value="${escapeHtml(state.credentials.username || "")}"
+              autocomplete="username" />
+          </div>
+          <div class="form-group">
+            <label>${t("login_password_label")}</label>
+            <input type="password" id="login-password" class="text-input"
+              placeholder="${t("login_password_placeholder")}"
+              autocomplete="current-password" />
+          </div>
+          <div class="btn-row">
+            <button class="btn-primary" id="btn-login" data-action="login-factorio">${t("login_btn")}</button>
+            <a class="settings-link" href="#" data-action="open-external"
+              data-val="https://factorio.com/signup">${t("login_register")}</a>
+          </div>
+          <div id="login-error" class="login-error hidden"></div>
+        `}
       </div>
-      `}
 
       <div class="settings-card">
         <h3>${t("download_folder")}</h3>
@@ -370,6 +372,98 @@ function renderSettingsView() {
       </div>
     </div>
   `;
+}
+
+// ── Installed Mods View ────────────────────────────────────────────────────
+function renderInstalledView() {
+  if (state.installedLoading) {
+    return `<div class="installed-view"><div class="modal-loading"><div class="spinner"></div></div></div>`;
+  }
+  if (state.installedError) {
+    return `
+      <div class="installed-view">
+        <div class="error-state">
+          <p>${t("installed_scan_error")}: ${escapeHtml(state.installedError)}</p>
+          <button class="btn-secondary" data-action="refresh-installed">${t("installed_refresh")}</button>
+        </div>
+      </div>`;
+  }
+  const mods = state.installedMods;
+  return `
+    <div class="installed-view">
+      <div class="installed-header">
+        <h2>${t("installed_title")}</h2>
+        <div class="installed-header-right">
+          ${mods.length ? `<span class="installed-count">${t("installed_count", mods.length)}</span>` : ""}
+          <button class="btn-secondary btn-sm" data-action="refresh-installed">${t("installed_refresh")}</button>
+        </div>
+      </div>
+      ${!mods.length ? `
+        <div class="empty-state">
+          <div class="empty-icon">📦</div>
+          <p>${t("installed_empty")}</p>
+          <small>${t("installed_empty_hint")}</small>
+        </div>` : `
+        <div class="installed-table-wrap">
+          <table class="installed-table">
+            <thead>
+              <tr>
+                <th>${t("installed_col_name")}</th>
+                <th>${t("installed_col_version")}</th>
+                <th>${t("installed_col_factorio")}</th>
+                <th>${t("installed_col_author")}</th>
+                <th>${t("installed_col_size")}</th>
+                <th>${t("installed_deps")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${mods.map(mod => `
+                <tr class="installed-row">
+                  <td class="installed-name">
+                    <span class="installed-title">${escapeHtml(mod.title || mod.name)}</span>
+                    <span class="installed-name-id">${escapeHtml(mod.name)}</span>
+                  </td>
+                  <td><span class="installed-ver">${escapeHtml(mod.version)}</span></td>
+                  <td>${mod.factorio_version ? `<span class="version-badge small">${escapeHtml(mod.factorio_version)}</span>` : "—"}</td>
+                  <td>${escapeHtml(mod.author || "—")}</td>
+                  <td class="installed-size">${formatBytes(mod.file_size)}</td>
+                  <td>${renderDepsBadges(mod.dependencies)}</td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>`}
+    </div>`;
+}
+
+function renderDepsBadges(deps) {
+  if (!deps?.length) return `<span class="deps-none">—</span>`;
+  const filtered = deps.filter(d => {
+    const s = d.trim();
+    if (s.startsWith("!")) return false;
+    const name = s.replace(/^[\?~\(\?\ )]+/, "").split(/[\s><=]/)[0].trim();
+    return name !== "base" && name !== "core" && name !== "";
+  });
+  if (!filtered.length) return `<span class="deps-none">—</span>`;
+  return filtered.slice(0, 4).map(d => {
+    const isOpt = d.trim().startsWith("?") || d.trim().startsWith("(?)");
+    const name = d.trim().replace(/^[\?~\(\?\ )]+/, "").split(/[\s><=]/)[0].trim();
+    const installed = state.installedMods.some(m => m.name === name);
+    return `<span class="dep-badge ${installed ? "dep-ok" : "dep-missing"} ${isOpt ? "dep-opt" : ""}"
+      title="${escapeHtml(d)}">${escapeHtml(name)}${installed ? " ✓" : " ✗"}</span>`;
+  }).join("") + (filtered.length > 4 ? `<span class="dep-badge dep-more">+${filtered.length - 4}</span>` : "");
+}
+
+async function loadInstalledMods() {
+  state.installedLoading = true;
+  state.installedError = null;
+  renderApp();
+  try {
+    state.installedMods = await invoke("scan_installed_mods");
+  } catch (e) {
+    state.installedError = String(e);
+  }
+  state.installedLoading = false;
+  renderApp();
 }
 
 // ── Mod Cards ──────────────────────────────────────────────────────────────
@@ -445,7 +539,6 @@ async function openModDetail(name) {
     const mod = await invoke("get_mod_details", { name });
     state.selectedMod = mod;
     box.innerHTML = renderModModal(mod);
-    // Translate in background and update modal
     translateModDetail(mod).then(translated => {
       state.selectedMod = translated;
       const currentBox = document.getElementById("modal-box");
@@ -498,8 +591,18 @@ function renderModModal(mod) {
         <h3>${t("versions_title")}</h3>
         ${!releases.length ? `<p class="no-releases">${t("no_releases")}</p>` :
           releases.slice().reverse().map(rel => {
-            const isDownloading = dl?.status === "downloading";
-            const isDone = dl?.status === "done";
+            // Use per-version key so only the clicked button animates
+            const vKey = `${mod.name}::${rel.version}`;
+            const rdl = state.downloading[vKey];
+            const isDownloading = rdl?.status === "downloading";
+            const isDone = rdl?.status === "done";
+            const deps = rel.info_json?.dependencies || [];
+            const hasDeps = deps.filter(d => {
+              const s = d.trim();
+              if (s.startsWith("!")) return false;
+              const name = s.replace(/^[\?~\(\?\ )]+/, "").split(/[\s><=]/)[0].trim();
+              return name !== "base" && name !== "core" && name !== "";
+            }).length > 0;
             return `
               <div class="release-row">
                 <div class="release-info">
@@ -507,14 +610,16 @@ function renderModModal(mod) {
                   <span class="release-factorio">${t("factorio_ver")} ${escapeHtml(rel.info_json?.factorio_version || "?")}</span>
                   <span class="release-date">${formatDate(rel.released_at)}</span>
                   <span class="release-file">${escapeHtml(rel.file_name)}</span>
+                  ${hasDeps ? `<span class="release-deps-icon" title="${t("installed_deps")}">⚙</span>` : ""}
                 </div>
                 <button class="btn-download-release ${isDone?"done":""} ${isDownloading?"downloading":""}"
                   data-action="download-release"
                   data-name="${escapeAttr(mod.name)}"
                   data-url="${escapeAttr(rel.download_url)}"
                   data-file="${escapeAttr(rel.file_name)}"
-                  data-sha1="${escapeAttr(rel.sha1)}">
-                  ${isDownloading ? t("downloading", Math.round(dl.percent)) : isDone ? t("downloaded") : t("download")}
+                  data-sha1="${escapeAttr(rel.sha1)}"
+                  data-version="${escapeAttr(rel.version)}">
+                  ${isDownloading ? t("downloading", Math.round(rdl.percent)) : isDone ? t("downloaded") : t("download")}
                 </button>
               </div>`;
           }).join("")}
@@ -532,6 +637,7 @@ function switchView(view) {
   state.view = view;
   renderApp();
   if (view === "browse") fetchMods();
+  if (view === "installed") loadInstalledMods();
 }
 
 function changeLang(lang) {
@@ -554,12 +660,7 @@ function onCategoryChange(cat) {
 }
 
 function onTagChange(tag) {
-  // Toggle tag off if already selected
-  if (state.tag === tag) {
-    state.tag = "";
-  } else {
-    state.tag = tag;
-  }
+  state.tag = state.tag === tag ? "" : tag;
   state.page = 1;
   document.querySelectorAll(".tag-btn").forEach(b => b.classList.toggle("active", b.dataset.val === state.tag));
   fetchMods();
@@ -583,217 +684,99 @@ async function quickDownload(modName) {
     const mod = await invoke("get_mod_details", { name: modName });
     if (!mod.latest_release) { alert(t("err_no_releases")); return; }
     const rel = mod.latest_release;
-    await downloadDirect(modName, rel.download_url, rel.file_name, rel.sha1);
+    const deps = rel.info_json?.dependencies || [];
+    await downloadWithDepCheck(mod.title || modName, modName, rel.download_url, rel.file_name, rel.sha1, rel.version, deps);
   } catch (e) { alert(t("err_generic", e)); }
 }
 
-async function downloadRelease(modName, downloadUrl, fileName, sha1) {
-  await startDownload(modName, downloadUrl, fileName, sha1);
+async function downloadRelease(modName, downloadUrl, fileName, sha1, version) {
+  // Find deps from already-loaded mod details
+  const deps = (() => {
+    if (!state.selectedMod) return [];
+    const releases = state.selectedMod.releases || (state.selectedMod.latest_release ? [state.selectedMod.latest_release] : []);
+    const rel = releases.find(r => r.version === version);
+    return rel?.info_json?.dependencies || [];
+  })();
+  const title = state.selectedMod?.title || modName;
+  await downloadWithDepCheck(title, modName, downloadUrl, fileName, sha1, version, deps);
 }
 
-async function downloadDirect(modName, downloadUrl, fileName, sha1) {
-  if (!state.credentials.username) {
-    delete state.downloading[modName]; updateDownloadUI(modName);
-    alert(t("err_no_credentials")); switchView("settings"); return;
-  }
-  state.downloading[modName] = { percent: 0, status: "downloading" };
-  updateDownloadUI(modName);
-  try {
-    const path = await invoke("download_mod", {
-      params: { mod_name: modName, download_url: downloadUrl, file_name: fileName, expected_sha1: sha1 || null },
-    });
-    state.downloading[modName] = { percent: 100, status: "done" };
-    updateDownloadUI(modName);
-    setTimeout(() => showToast(t("downloaded_toast", fileName), path), 300);
-  } catch (err) {
-    delete state.downloading[modName]; updateDownloadUI(modName);
-    alert(t("err_download", err));
-  }
-}
-
-async function startDownload(modName, downloadUrl, fileName, sha1) {
-  state.downloading[modName] = { percent: 0, status: "downloading" };
-  updateDownloadUI(modName);
-
-  if (state.steamMethod === "steam") {
-    if (!state.steamcmd.installed) {
-      delete state.downloading[modName]; updateDownloadUI(modName);
-      alert(t("err_no_steamcmd")); switchView("settings"); return;
-    }
-    await downloadViaSteamWorkshop(modName, downloadUrl, fileName);
-    return;
-  }
-
-  if (!state.credentials.username) {
-    delete state.downloading[modName]; updateDownloadUI(modName);
-    alert(t("err_no_credentials")); switchView("settings"); return;
-  }
-
-  try {
-    const path = await invoke("download_mod", {
-      params: { mod_name: modName, download_url: downloadUrl, file_name: fileName, expected_sha1: sha1 || null },
-    });
-    state.downloading[modName] = { percent: 100, status: "done" };
-    updateDownloadUI(modName);
-    setTimeout(() => showToast(t("downloaded_toast", fileName), path), 300);
-  } catch (err) {
-    delete state.downloading[modName]; updateDownloadUI(modName);
-    alert(t("err_download", err));
-  }
-}
-
-async function downloadViaSteamWorkshop(modName, downloadUrl, fileName) {
-  state.downloading[modName] = { percent: 5, status: "downloading", message: t("steam_searching") };
-  updateDownloadUI(modName);
-
-  // Try automatic search first; on failure ask the user to enter ID manually
-  let workshopId = null;
-  try {
-    const workshopItems = await invoke("steam_search_workshop", { modName });
-    if (workshopItems && workshopItems.length === 1) {
-      workshopId = workshopItems[0].workshop_id;
-    } else if (workshopItems && workshopItems.length > 1) {
-      workshopId = await showWorkshopPicker(modName, workshopItems);
-    }
-  } catch (_) {
-    // Automatic search failed — fall through to manual input
-  }
-
-  if (!workshopId) {
-    workshopId = await showWorkshopIdInput(modName);
-  }
-
-  if (!workshopId) {
-    delete state.downloading[modName]; updateDownloadUI(modName);
-    return;
-  }
-
-  state.downloading[modName] = { percent: 15, status: "downloading", message: t("steam_found_id", workshopId) };
-  updateDownloadUI(modName);
-
-  try {
-    await invoke("steamcmd_download", {
-      params: {
-        mod_name: modName,
-        workshop_id: workshopId,
-        download_path: state.downloadPath,
-      },
-    });
-  } catch (err) {
-    delete state.downloading[modName]; updateDownloadUI(modName);
-    alert(t("err_steamcmd", err));
-  }
-}
-
-function showWorkshopIdInput(modName) {
-  return new Promise((resolve) => {
-    const existing = document.getElementById("workshop-picker-overlay");
-    if (existing) existing.remove();
-
-    const searchUrl = `https://steamcommunity.com/workshop/browse/?appid=427520&searchtext=${encodeURIComponent(modName)}&browsesort=textsearch&section=readytouseitems`;
-
-    const overlay = document.createElement("div");
-    overlay.id = "workshop-picker-overlay";
-    overlay.className = "modal-overlay";
-    overlay.innerHTML = `
-      <div class="modal-box workshop-picker">
-        <button class="modal-close" id="wp-cancel">×</button>
-        <h3>${t("steam_manual_title", escapeHtml(modName))}</h3>
-        <p class="settings-hint">${t("steam_manual_hint")}</p>
-        <a class="workshop-open-link" href="#" id="wp-open-browser">
-          🔗 ${t("steam_manual_open")}
-        </a>
-        <div class="form-group" style="margin-top:14px">
-          <label>${t("steam_manual_label")}</label>
-          <input type="text" id="wp-id-input" class="text-input"
-            placeholder="2688049656" autocomplete="off" />
-          <small class="field-hint">${t("steam_manual_example")}</small>
-        </div>
-        <div class="btn-row" style="margin-top:12px">
-          <button class="btn-primary" id="wp-confirm">${t("steam_manual_confirm")}</button>
-          <button class="btn-secondary" id="wp-skip">${t("steam_manual_skip")}</button>
-        </div>
-      </div>`;
-
-    document.body.appendChild(overlay);
-
-    const input = overlay.querySelector("#wp-id-input");
-    input.focus();
-
-    overlay.querySelector("#wp-open-browser").addEventListener("click", (e) => {
-      e.preventDefault();
-      shellOpen(searchUrl).catch(console.error);
-    });
-
-    const confirm = () => {
-      const val = input.value.trim();
-      if (!/^\d+$/.test(val)) {
-        input.style.borderColor = "var(--red, #e74c3c)";
-        input.placeholder = t("steam_manual_invalid");
-        input.focus();
-        return;
+async function downloadWithDepCheck(modTitle, modName, downloadUrl, fileName, sha1, version, deps) {
+  // Check for missing dependencies
+  if (deps.length > 0) {
+    try {
+      const missing = await invoke("check_mod_dependencies", { dependencies: deps });
+      if (missing.length > 0) {
+        const proceed = await showDepWarning(modTitle, missing);
+        if (!proceed) return;
       }
-      overlay.remove();
-      resolve(val);
-    };
+    } catch (e) {
+      console.warn("Dep check failed:", e);
+    }
+  }
+  await startDownload(modName, downloadUrl, fileName, sha1, version);
+}
 
-    overlay.querySelector("#wp-confirm").addEventListener("click", confirm);
-    overlay.querySelector("#wp-cancel").addEventListener("click", () => { overlay.remove(); resolve(null); });
-    overlay.querySelector("#wp-skip").addEventListener("click", () => { overlay.remove(); resolve(null); });
-    overlay.addEventListener("click", (e) => { if (e.target === overlay) { overlay.remove(); resolve(null); } });
-    input.addEventListener("keydown", (e) => { if (e.key === "Enter") confirm(); });
+function showDepWarning(modTitle, missing) {
+  return new Promise(resolve => {
+    // Remove any existing dep modal
+    document.getElementById("dep-modal")?.remove();
+
+    const required = missing.filter(d => !d.is_optional);
+    const optional = missing.filter(d => d.is_optional);
+
+    const modal = document.createElement("div");
+    modal.id = "dep-modal";
+    modal.className = "modal-overlay";
+    modal.innerHTML = `
+      <div class="modal-box dep-modal-box">
+        <h3 class="dep-modal-title">⚠ ${t("dep_missing_title")}</h3>
+        <p class="dep-modal-desc">${escapeHtml(t("dep_missing_desc", modTitle))}</p>
+        <ul class="dep-list">
+          ${required.map(d => `
+            <li class="dep-item dep-required">
+              <span class="dep-name">${escapeHtml(d.name)}</span>
+              ${d.required_version ? `<span class="dep-ver">${escapeHtml(t("dep_ver_required", d.required_version))}</span>` : ""}
+            </li>`).join("")}
+          ${optional.map(d => `
+            <li class="dep-item dep-optional">
+              <span class="dep-name">${escapeHtml(d.name)}</span>
+              <span class="dep-opt-label">${t("dep_optional_label")}</span>
+              ${d.required_version ? `<span class="dep-ver">${escapeHtml(t("dep_ver_required", d.required_version))}</span>` : ""}
+            </li>`).join("")}
+        </ul>
+        <div class="dep-modal-actions">
+          <button class="btn-secondary" id="dep-cancel">${t("dep_cancel")}</button>
+          <button class="btn-primary" id="dep-anyway">${t("dep_download_anyway")}</button>
+        </div>
+      </div>`;
+    document.body.appendChild(modal);
+
+    modal.querySelector("#dep-cancel").onclick = () => { modal.remove(); resolve(false); };
+    modal.querySelector("#dep-anyway").onclick = () => { modal.remove(); resolve(true); };
+    modal.addEventListener("click", e => { if (e.target === modal) { modal.remove(); resolve(false); } });
   });
 }
 
-function showWorkshopPicker(modName, items) {
-  return new Promise((resolve) => {
-    const existing = document.getElementById("workshop-picker-overlay");
-    if (existing) existing.remove();
-
-    const overlay = document.createElement("div");
-    overlay.id = "workshop-picker-overlay";
-    overlay.className = "modal-overlay";
-    overlay.innerHTML = `
-      <div class="modal-box workshop-picker">
-        <button class="modal-close" id="wp-cancel">×</button>
-        <h3>${t("steam_pick_title", escapeHtml(modName))}</h3>
-        <p class="settings-hint">${t("steam_pick_hint")}</p>
-        <div class="workshop-list">
-          ${items.map((item, i) => `
-            <button class="workshop-item" data-idx="${i}">
-              <span class="workshop-item-title">${escapeHtml(item.title)}</span>
-              <span class="workshop-item-id">ID: ${escapeHtml(item.workshop_id)}</span>
-              <a class="workshop-item-link" href="#" data-action="open-external"
-                data-val="${escapeAttr(item.url)}" onclick="event.stopPropagation()">↗ Workshop</a>
-            </button>
-          `).join("")}
-        </div>
-      </div>`;
-
-    document.body.appendChild(overlay);
-
-    overlay.querySelector("#wp-cancel").addEventListener("click", () => {
-      overlay.remove(); resolve(null);
+async function startDownload(modName, downloadUrl, fileName, sha1, version) {
+  const vKey = version ? `${modName}::${version}` : modName;
+  state.downloading[modName] = { percent: 0, status: "downloading", version };
+  state.downloading[vKey] = { percent: 0, status: "downloading" };
+  updateDownloadUI(modName);
+  try {
+    const path = await invoke("download_mod", {
+      params: { mod_name: modName, download_url: downloadUrl, file_name: fileName, expected_sha1: sha1 || null },
     });
-    overlay.addEventListener("click", (e) => {
-      if (e.target === overlay) { overlay.remove(); resolve(null); }
-    });
-    overlay.querySelectorAll(".workshop-item").forEach(btn => {
-      btn.addEventListener("click", (e) => {
-        if (e.target.dataset.action === "open-external") return;
-        const idx = parseInt(btn.dataset.idx);
-        overlay.remove();
-        resolve(items[idx].workshop_id);
-      });
-    });
-    // Handle external links inside picker
-    overlay.querySelectorAll("[data-action='open-external']").forEach(a => {
-      a.addEventListener("click", (e) => {
-        e.preventDefault();
-        shellOpen(a.dataset.val).catch(console.error);
-      });
-    });
-  });
+    state.downloading[modName] = { percent: 100, status: "done", version };
+    state.downloading[vKey] = { percent: 100, status: "done" };
+    updateDownloadUI(modName);
+    setTimeout(() => showToast(t("downloaded_toast", fileName), path), 300);
+  } catch (err) {
+    delete state.downloading[modName];
+    delete state.downloading[vKey];
+    updateDownloadUI(modName);
+    alert(t("err_download", err));
+  }
 }
 
 function updateDownloadUI(modName) {
@@ -822,6 +805,61 @@ function updateDownloadUI(modName) {
   });
 }
 
+// ── Auth ───────────────────────────────────────────────────────────────────
+async function loginFactorio() {
+  const username = document.getElementById("login-username")?.value.trim() || "";
+  const password = document.getElementById("login-password")?.value || "";
+  const btn = document.getElementById("btn-login");
+  const errEl = document.getElementById("login-error");
+
+  if (!username || !password) {
+    showLoginError(t("err_login_empty")); return;
+  }
+
+  if (btn) { btn.disabled = true; btn.textContent = t("login_loading"); }
+  if (errEl) errEl.classList.add("hidden");
+
+  try {
+    const creds = await invoke("factorio_login", { username, password });
+    state.credentials = creds;
+    showToast(t("login_ok", creds.username));
+    renderApp();
+  } catch (err) {
+    if (btn) { btn.disabled = false; btn.textContent = t("login_btn"); }
+    const errStr = String(err);
+    if (errStr.includes("email-auth-required")) {
+      showLoginErrorHtml(t("err_email_auth", username));
+    } else if (errStr.includes("login-failed")) {
+      showLoginError(t("err_login_failed"));
+    } else {
+      showLoginError(errStr);
+    }
+  }
+}
+
+function showLoginError(msg) {
+  const el = document.getElementById("login-error");
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.remove("hidden");
+}
+
+function showLoginErrorHtml(html) {
+  const el = document.getElementById("login-error");
+  if (!el) return;
+  el.innerHTML = html;
+  el.classList.remove("hidden");
+}
+
+async function logoutFactorio() {
+  try {
+    await invoke("set_credentials", { creds: { username: "", token: "" } });
+    state.credentials = { username: "", token: "" };
+    showToast(t("logout_ok"));
+    renderApp();
+  } catch (e) { alert(t("err_generic", e)); }
+}
+
 async function saveCredentials() {
   const username = document.getElementById("creds-username")?.value.trim() || "";
   const token = document.getElementById("creds-token")?.value.trim() || "";
@@ -837,6 +875,7 @@ function toggleTokenVisibility() {
   if (inp) inp.type = inp.type === "password" ? "text" : "password";
 }
 
+// ── Path ───────────────────────────────────────────────────────────────────
 async function savePath() {
   const path = document.getElementById("download-path")?.value.trim() || "";
   try { await invoke("set_download_path", { path }); state.downloadPath = path; showToast(t("saved_path")); }
@@ -864,20 +903,6 @@ async function openDownloadFolder() {
   const path = document.getElementById("download-path")?.value || state.downloadPath;
   try { await invoke("open_folder", { path }); } catch (e) { alert(t("err_generic", e)); }
 }
-
-function setDownloadMethod(method) { state.steamMethod = method; renderApp(); }
-
-async function installSteamCmd() {
-  const btn = document.getElementById("install-steamcmd-btn");
-  if (btn) { btn.disabled = true; btn.textContent = t("steamcmd_installing"); }
-  try {
-    const path = await invoke("steamcmd_install");
-    state.steamcmd = { installed: true, path };
-    showToast(t("steamcmd_ok")); renderApp();
-  } catch (e) { alert(t("err_install_steamcmd", e)); renderApp(); }
-}
-
-
 
 // ── Fetch ──────────────────────────────────────────────────────────────────
 async function fetchMods() {
@@ -930,53 +955,37 @@ async function loadThumbnails(names) {
         existing.src = url;
       } else if (fallback) {
         const img = document.createElement("img");
-        img.src = url;
-        img.alt = "";
-        img.loading = "lazy";
+        img.src = url; img.alt = ""; img.loading = "lazy";
         img.onerror = function() { this.style.display = "none"; fallback.style.display = "flex"; };
         fallback.style.display = "none";
         fallback.parentNode.insertBefore(img, fallback);
       }
     }
-  } catch (e) {
-    console.warn("Failed to load thumbnails:", e);
-  }
+  } catch (e) { console.warn("Failed to load thumbnails:", e); }
 }
 
 // ── Translation ────────────────────────────────────────────────────────────
 async function translateMods(mods) {
   const lang = getLang();
   if (lang === "en") return mods;
-
   const textsToTranslate = [];
   const indices = [];
-
   for (let i = 0; i < mods.length; i++) {
     const summary = mods[i].summary || "";
     if (!summary) continue;
     const cacheKey = `${summary}|${lang}`;
-    if (!state.translationCache[cacheKey]) {
-      textsToTranslate.push(summary);
-      indices.push(i);
-    }
+    if (!state.translationCache[cacheKey]) { textsToTranslate.push(summary); indices.push(i); }
   }
-
   if (textsToTranslate.length > 0) {
     try {
-      const translated = await invoke("translate_texts", {
-        texts: textsToTranslate,
-        targetLang: lang,
-      });
+      const translated = await invoke("translate_texts", { texts: textsToTranslate, targetLang: lang });
       for (let j = 0; j < indices.length; j++) {
         const i = indices[j];
         const cacheKey = `${mods[i].summary}|${lang}`;
         state.translationCache[cacheKey] = translated[j] || mods[i].summary;
       }
-    } catch (e) {
-      console.warn("Translation error:", e);
-    }
+    } catch (e) { console.warn("Translation error:", e); }
   }
-
   return mods.map(mod => {
     if (!mod.summary) return mod;
     const cacheKey = `${mod.summary}|${lang}`;
@@ -988,51 +997,27 @@ async function translateMods(mods) {
 async function translateModDetail(mod) {
   const lang = getLang();
   if (lang === "en") return mod;
-
   const texts = [mod.summary || "", mod.description || ""].filter(t => t.length > 0);
   const keys = ["summary", "description"].filter(k => mod[k]);
-
   if (texts.length === 0) return mod;
-
-  // Check cache
-  const cached = keys.map(k => {
-    const cacheKey = `${mod[k]}|${lang}`;
-    return state.translationCache[cacheKey];
-  });
-
+  const cached = keys.map(k => state.translationCache[`${mod[k]}|${lang}`]);
   if (cached.every(Boolean)) {
     const result = { ...mod };
     keys.forEach((k, i) => { result[k] = cached[i]; });
     return result;
   }
-
-  const uncachedTexts = [];
-  const uncachedKeys = [];
-  keys.forEach((k, i) => {
-    if (!cached[i]) {
-      uncachedTexts.push(mod[k]);
-      uncachedKeys.push(k);
-    }
-  });
-
+  const uncachedTexts = [], uncachedKeys = [];
+  keys.forEach((k, i) => { if (!cached[i]) { uncachedTexts.push(mod[k]); uncachedKeys.push(k); } });
   try {
-    const translated = await invoke("translate_texts", {
-      texts: uncachedTexts,
-      targetLang: lang,
-    });
+    const translated = await invoke("translate_texts", { texts: uncachedTexts, targetLang: lang });
     uncachedKeys.forEach((k, i) => {
-      const cacheKey = `${mod[k]}|${lang}`;
-      state.translationCache[cacheKey] = translated[i] || mod[k];
+      state.translationCache[`${mod[k]}|${lang}`] = translated[i] || mod[k];
     });
-  } catch (e) {
-    console.warn("Translation error:", e);
-    return mod;
-  }
-
+  } catch (e) { console.warn("Translation error:", e); return mod; }
   const result = { ...mod };
   keys.forEach(k => {
-    const cacheKey = `${mod[k]}|${lang}`;
-    if (state.translationCache[cacheKey]) result[k] = state.translationCache[cacheKey];
+    const c = state.translationCache[`${mod[k]}|${lang}`];
+    if (c) result[k] = c;
   });
   return result;
 }
@@ -1057,6 +1042,12 @@ function formatNumber(n) {
   if (n >= 1_000_000) return (n/1_000_000).toFixed(1)+"M";
   if (n >= 1_000) return (n/1_000).toFixed(1)+"K";
   return String(n);
+}
+function formatBytes(bytes) {
+  if (!bytes) return "—";
+  if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+  if (bytes >= 1024) return (bytes / 1024).toFixed(0) + " KB";
+  return bytes + " B";
 }
 function formatDate(iso) {
   try { return new Date(iso).toLocaleDateString(getLang() === "ru" ? "ru-RU" : "en-US",

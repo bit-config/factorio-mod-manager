@@ -31,10 +31,6 @@ const translations = {
     // Tags
     tags_label: "Теги",
 
-    // Auth notice
-    notice_no_auth: "Без аккаунта — сортировка по скачиваниям и фильтры недоступны.",
-    notice_login: "Войти →",
-
     // Grid
     mods_count: (n) => `${n.toLocaleString("ru-RU")} модов`,
     per_page: "На странице:",
@@ -42,86 +38,101 @@ const translations = {
     no_mods_hint: "Попробуйте изменить параметры поиска",
     error_retry: "Повторить",
 
-    // Settings
+    // Settings — account
     settings_title: "Настройки",
-    download_method: "Метод скачивания",
-    method_hint: "Выберите способ скачивания модов.",
-    method_factorio_label: "Factorio аккаунт",
-    method_factorio_desc: "Официальный мод-портал",
-    method_steam_label: "SteamCMD",
-    method_steam_desc: "Поиск в Steam Workshop + скачивание",
-
-    // Factorio account
     factorio_account: "Аккаунт Factorio",
-    factorio_hint: "Нужен аккаунт на factorio.com (бесплатно). Token находится в файле",
-    factorio_hint2: "Windows:",
-    username_label: "Username",
+    factorio_hint_free: "Аккаунт на factorio.com бесплатный — покупка игры не нужна. Просто зарегистрируйтесь и войдите.",
+
+    // Login tabs
+    login_tab_password: "Войти по паролю",
+    login_tab_token:    "Токен вручную",
+
+    // Login form
+    login_username_label:       "Логин или email",
+    login_username_placeholder: "Ваш логин на factorio.com",
+    login_password_label:       "Пароль",
+    login_password_placeholder: "Пароль от аккаунта",
+    login_btn:      "Войти",
+    login_loading:  "Вход...",
+    login_register: "Создать бесплатный аккаунт →",
+    login_ok:   (u) => `✓ Вы вошли как ${u}`,
+    logged_in_as: "Вы вошли как",
+    logout:     "Выйти",
+    logout_ok:  "Вы вышли из аккаунта",
+
+    // Token form
+    username_label:       "Username",
     username_placeholder: "Ваш username на factorio.com",
-    token_label: "Token",
-    token_placeholder: "service-token из player-data.json",
-    save: "Сохранить",
-
-    // SteamCMD
-    steamcmd_title: "SteamCMD",
-    steamcmd_hint: "SteamCMD скачивает моды через Steam Workshop анонимно (login anonymous). Если получаете ошибку \"No subscription\" — укажите Steam логин с купленной игрой.",
-    steamcmd_installed: "✓ SteamCMD установлен",
-    steamcmd_not_installed: "⚠ SteamCMD не установлен",
-    steamcmd_install: "Скачать и установить SteamCMD",
-    steamcmd_reinstall: "Переустановить SteamCMD",
-    steamcmd_installing: "Устанавливается...",
-
+    token_label:          "Token",
+    token_placeholder:    "Вставьте токен из профиля",
+    token_hint:           "Файл: %APPDATA%\\Factorio\\player-data.json → поле service-token",
+    token_where:          "Или скопируйте токен со страницы профиля →",
+    token_profile_link:   "factorio.com/profile",
+    save:                 "Сохранить",
+    saved_credentials:    "✓ Данные сохранены",
 
     // Download path
-    download_folder: "Папка загрузки",
-    download_folder_hint: "Куда сохранять скачанные моды.",
+    download_folder:         "Папка загрузки",
+    download_folder_hint:    "Куда сохранять скачанные моды.",
     download_folder_default: "По умолчанию: %APPDATA%\\Factorio\\mods",
-    browse: "Обзор...",
-    save_path: "Сохранить путь",
-    reset_path: "Сбросить",
-    reset_path_ok: "✓ Путь сброшен к умолчанию",
-    open_folder: "Открыть папку",
+    browse:       "Обзор...",
+    save_path:    "Сохранить путь",
+    reset_path:   "Сбросить",
+    reset_path_ok:"✓ Путь сброшен к умолчанию",
+    open_folder:  "Открыть папку",
+    saved_path:   "✓ Путь сохранён",
 
     // Modal
-    mod_page: "🔗 Страница мода",
-    source_code: "💻 Исходный код",
-    website: "🌐 Сайт проекта",
-    versions_title: "Версии для скачивания",
-    no_releases: "Нет доступных релизов",
-    download: "↓ Скачать",
-    downloaded: "✓ Скачано",
-    downloading: (p) => `↓ ${p}%`,
-    factorio_ver: "Factorio",
-
-    // Toast / alerts
-    saved_credentials: "✓ Данные аккаунта сохранены",
-    saved_path: "✓ Путь сохранён",
-
-    steamcmd_ok: "✓ SteamCMD установлен",
+    mod_page:      "🔗 Страница мода",
+    source_code:   "💻 Исходный код",
+    website:       "🌐 Сайт проекта",
+    versions_title:"Версии для скачивания",
+    no_releases:   "Нет доступных релизов",
+    download:      "↓ Скачать",
+    downloaded:    "✓ Скачано",
+    downloading:   (p) => `↓ ${p}%`,
+    factorio_ver:  "Factorio",
     downloaded_toast: (f) => `✓ ${f} скачан`,
-    err_no_releases: "Нет доступных релизов.",
-    err_no_steamcmd: "SteamCMD не установлен. Установите его в настройках.",
-    err_no_credentials: "Укажите username и token в настройках.",
-    err_steam_not_supported: "Factorio моды недоступны через Steam Workshop.\nИспользуйте метод «Factorio аккаунт» в настройках.",
-    err_steam_search: (e) => `Ошибка поиска в Steam Workshop: ${e}`,
-    err_steam_not_found: (n) => `Мод «${n}» не найден в Steam Workshop.`,
-    steam_searching: "Поиск в Steam Workshop...",
-    steam_found_id: (id) => `Найден Workshop ID: ${id}. Запуск SteamCMD...`,
-    steam_pick_title: (n) => `Выберите мод для «${n}»`,
-    steam_pick_hint: "Найдено несколько результатов в Steam Workshop. Выберите нужный:",
-    steam_manual_title: (n) => `Workshop ID для «${n}»`,
-    steam_manual_hint: "Автопоиск не дал результатов. Найдите мод в Steam Workshop и скопируйте числовой ID из URL страницы (например: ?id=2688049656).",
-    steam_manual_open: "Открыть Steam Workshop в браузере",
-    steam_manual_label: "Workshop ID",
-    steam_manual_example: "Числа из URL: steamcommunity.com/sharedfiles/filedetails/?id=XXXXXXXXXX",
-    steam_manual_confirm: "Скачать",
-    steam_manual_skip: "Отмена",
-    steam_manual_invalid: "Введите числовой ID",
-    err_download: (e) => `Ошибка скачивания: ${e}`,
-    err_steamcmd: (e) => `Ошибка SteamCMD: ${e}`,
-    err_install_steamcmd: (e) => `Ошибка установки SteamCMD: ${e}`,
-    err_generic: (e) => `Ошибка: ${e}`,
 
-    // Lang switcher
+    // Errors
+    err_no_releases:    "Нет доступных релизов.",
+    err_no_credentials: "Войдите в аккаунт Factorio в настройках.",
+    err_login_empty:    "Введите логин и пароль.",
+    err_login_failed:   "Неверный логин или пароль.",
+    err_email_auth: (u) =>
+      `Для аккаунта <b>${u}</b> включена двухфакторная аутентификация по email.<br>` +
+      `Войдите вручную через браузер и скопируйте токен:<br>` +
+      `<a href="#" class="login-err-link" data-action="open-external" data-val="https://factorio.com/profile">` +
+      `🔗 factorio.com/profile</a> → поле <b>Token</b><br>` +
+      `Затем вставьте его на вкладке «Токен вручную».`,
+    err_download:   (e) => `Ошибка скачивания: ${e}`,
+    err_generic:    (e) => `Ошибка: ${e}`,
+
+    // Installed mods
+    nav_installed: "Установлено",
+    installed_title: "Установленные моды",
+    installed_empty: "Папка модов пуста",
+    installed_empty_hint: "Скачайте моды во вкладке «Моды»",
+    installed_count: (n) => `${n} мод${n === 1 ? "" : n < 5 ? "а" : "ов"} установлено`,
+    installed_scan_error: "Не удалось прочитать папку модов",
+    installed_col_name: "Название",
+    installed_col_version: "Версия",
+    installed_col_factorio: "Factorio",
+    installed_col_size: "Размер",
+    installed_col_author: "Автор",
+    installed_deps: "Зависимости",
+    installed_refresh: "Обновить",
+
+    // Dependency warnings
+    dep_missing_title: "Отсутствующие зависимости",
+    dep_missing_desc: (mod) => `Для мода «${mod}» не установлены зависимости:`,
+    dep_optional_label: "(необязательная)",
+    dep_ver_required: (v) => `версия ≥ ${v}`,
+    dep_download_anyway: "Скачать всё равно",
+    dep_download_all: "Скачать с зависимостями",
+    dep_cancel: "Отмена",
+
+    // Lang
     lang_ru: "RU",
     lang_en: "EN",
   },
@@ -153,10 +164,6 @@ const translations = {
 
     tags_label: "Tags",
 
-    // Auth notice
-    notice_no_auth: "Without an account, sort by downloads and filters are unavailable.",
-    notice_login: "Sign in →",
-
     mods_count: (n) => `${n.toLocaleString("en-US")} mods`,
     per_page: "Per page:",
     no_mods: "No mods found",
@@ -164,84 +171,97 @@ const translations = {
     error_retry: "Retry",
 
     settings_title: "Settings",
-    download_method: "Download method",
-    method_hint: "Choose how to download mods.",
-    method_factorio_label: "Factorio account",
-    method_factorio_desc: "Official mod portal",
-    method_steam_label: "SteamCMD",
-    method_steam_desc: "Search Steam Workshop + download",
-
     factorio_account: "Factorio Account",
-    factorio_hint: "Requires a free factorio.com account. Token is located in",
-    factorio_hint2: "Windows:",
-    username_label: "Username",
+    factorio_hint_free: "A factorio.com account is free — no game purchase needed. Just register and sign in.",
+
+    login_tab_password: "Sign in with password",
+    login_tab_token:    "Enter token manually",
+
+    login_username_label:       "Username or email",
+    login_username_placeholder: "Your factorio.com username",
+    login_password_label:       "Password",
+    login_password_placeholder: "Your account password",
+    login_btn:      "Sign in",
+    login_loading:  "Signing in...",
+    login_register: "Create a free account →",
+    login_ok:   (u) => `✓ Signed in as ${u}`,
+    logged_in_as: "Signed in as",
+    logout:     "Sign out",
+    logout_ok:  "Signed out",
+
+    username_label:       "Username",
     username_placeholder: "Your factorio.com username",
-    token_label: "Token",
-    token_placeholder: "service-token from player-data.json",
-    save: "Save",
+    token_label:          "Token",
+    token_placeholder:    "Paste token from your profile",
+    token_hint:           "File: %APPDATA%\\Factorio\\player-data.json → service-token field",
+    token_where:          "Or copy the token from your profile page →",
+    token_profile_link:   "factorio.com/profile",
+    save:                 "Save",
+    saved_credentials:    "✓ Credentials saved",
 
-    steamcmd_title: "SteamCMD",
-    steamcmd_hint: "SteamCMD downloads mods via Steam Workshop anonymously (login anonymous). If you get a \"No subscription\" error — provide a Steam account with the game purchased.",
-    steamcmd_installed: "✓ SteamCMD installed",
-    steamcmd_not_installed: "⚠ SteamCMD not installed",
-    steamcmd_install: "Download & Install SteamCMD",
-    steamcmd_reinstall: "Reinstall SteamCMD",
-    steamcmd_installing: "Installing...",
-
-
-    download_folder: "Download folder",
-    download_folder_hint: "Where to save downloaded mods.",
+    download_folder:         "Download folder",
+    download_folder_hint:    "Where to save downloaded mods.",
     download_folder_default: "Default: %APPDATA%\\Factorio\\mods",
-    browse: "Browse...",
-    save_path: "Save path",
-    reset_path: "Reset",
-    reset_path_ok: "✓ Path reset to default",
-    open_folder: "Open folder",
+    browse:       "Browse...",
+    save_path:    "Save path",
+    reset_path:   "Reset",
+    reset_path_ok:"✓ Path reset to default",
+    open_folder:  "Open folder",
+    saved_path:   "✓ Path saved",
 
-    mod_page: "🔗 Mod page",
-    source_code: "💻 Source code",
-    website: "🌐 Website",
-    versions_title: "Download versions",
-    no_releases: "No releases available",
-    download: "↓ Download",
-    downloaded: "✓ Downloaded",
-    downloading: (p) => `↓ ${p}%`,
-    factorio_ver: "Factorio",
-
-    saved_credentials: "✓ Account saved",
-    saved_path: "✓ Path saved",
-
-    steamcmd_ok: "✓ SteamCMD installed",
+    mod_page:      "🔗 Mod page",
+    source_code:   "💻 Source code",
+    website:       "🌐 Website",
+    versions_title:"Download versions",
+    no_releases:   "No releases available",
+    download:      "↓ Download",
+    downloaded:    "✓ Downloaded",
+    downloading:   (p) => `↓ ${p}%`,
+    factorio_ver:  "Factorio",
     downloaded_toast: (f) => `✓ ${f} downloaded`,
-    err_no_releases: "No releases available.",
-    err_no_steamcmd: "SteamCMD not installed. Install it in Settings.",
-    err_no_credentials: "Set your username and token in Settings.",
-    err_steam_not_supported: "Factorio mods are not available via Steam Workshop.\nUse the 'Factorio account' method in Settings.",
-    err_steam_search: (e) => `Steam Workshop search error: ${e}`,
-    err_steam_not_found: (n) => `Mod "${n}" not found in Steam Workshop.`,
-    steam_searching: "Searching Steam Workshop...",
-    steam_found_id: (id) => `Found Workshop ID: ${id}. Starting SteamCMD...`,
-    steam_pick_title: (n) => `Select mod for "${n}"`,
-    steam_pick_hint: "Multiple results found in Steam Workshop. Choose one:",
-    steam_manual_title: (n) => `Workshop ID for "${n}"`,
-    steam_manual_hint: "Auto-search returned no results. Find the mod on Steam Workshop and copy the numeric ID from the page URL (e.g. ?id=2688049656).",
-    steam_manual_open: "Open Steam Workshop in browser",
-    steam_manual_label: "Workshop ID",
-    steam_manual_example: "Numbers from URL: steamcommunity.com/sharedfiles/filedetails/?id=XXXXXXXXXX",
-    steam_manual_confirm: "Download",
-    steam_manual_skip: "Cancel",
-    steam_manual_invalid: "Enter a numeric ID",
-    err_download: (e) => `Download error: ${e}`,
-    err_steamcmd: (e) => `SteamCMD error: ${e}`,
-    err_install_steamcmd: (e) => `SteamCMD install error: ${e}`,
-    err_generic: (e) => `Error: ${e}`,
+
+    err_no_releases:    "No releases available.",
+    err_no_credentials: "Sign in to your Factorio account in Settings.",
+    err_login_empty:    "Enter your username and password.",
+    err_login_failed:   "Incorrect username or password.",
+    err_email_auth: (u) =>
+      `Account <b>${u}</b> has email two-factor authentication enabled.<br>` +
+      `Sign in via browser and copy your token:<br>` +
+      `<a href="#" class="login-err-link" data-action="open-external" data-val="https://factorio.com/profile">` +
+      `🔗 factorio.com/profile</a> → <b>Token</b> field<br>` +
+      `Then paste it on the "Enter token manually" tab.`,
+    err_download:   (e) => `Download error: ${e}`,
+    err_generic:    (e) => `Error: ${e}`,
+
+    // Installed mods
+    nav_installed: "Installed",
+    installed_title: "Installed Mods",
+    installed_empty: "Mods folder is empty",
+    installed_empty_hint: "Download mods from the Mods tab",
+    installed_count: (n) => `${n} mod${n === 1 ? "" : "s"} installed`,
+    installed_scan_error: "Could not read mods folder",
+    installed_col_name: "Name",
+    installed_col_version: "Version",
+    installed_col_factorio: "Factorio",
+    installed_col_size: "Size",
+    installed_col_author: "Author",
+    installed_deps: "Dependencies",
+    installed_refresh: "Refresh",
+
+    // Dependency warnings
+    dep_missing_title: "Missing dependencies",
+    dep_missing_desc: (mod) => `Mod "${mod}" requires these dependencies:`,
+    dep_optional_label: "(optional)",
+    dep_ver_required: (v) => `version ≥ ${v}`,
+    dep_download_anyway: "Download anyway",
+    dep_download_all: "Download with dependencies",
+    dep_cancel: "Cancel",
 
     lang_ru: "RU",
     lang_en: "EN",
   },
 };
 
-// Detect saved lang or browser lang (default: Russian)
 function detectLang() {
   const saved = localStorage.getItem("lang");
   if (saved && translations[saved]) return saved;

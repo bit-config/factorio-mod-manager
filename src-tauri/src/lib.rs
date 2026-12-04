@@ -1,6 +1,5 @@
 mod api;
 mod commands;
-mod steamcmd;
 
 use tauri::Manager;
 
@@ -20,6 +19,7 @@ pub fn run() {
             commands::reset_download_path,
             commands::get_credentials,
             commands::set_credentials,
+            commands::factorio_login,
             commands::open_folder,
             commands::get_categories,
             commands::get_tags,
@@ -27,10 +27,8 @@ pub fn run() {
             commands::get_factorio_versions,
             commands::translate_texts,
             commands::get_thumbnails,
-            steamcmd::steamcmd_status,
-            steamcmd::steamcmd_install,
-            steamcmd::steamcmd_download,
-            steamcmd::steam_search_workshop,
+            commands::scan_installed_mods,
+            commands::check_mod_dependencies,
         ])
         .setup(|app| {
             let store_path = app

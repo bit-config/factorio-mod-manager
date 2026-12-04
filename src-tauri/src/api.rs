@@ -63,6 +63,25 @@ pub struct InfoJson {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct InstalledMod {
+    pub name: String,
+    pub version: String,
+    pub title: Option<String>,
+    pub factorio_version: Option<String>,
+    pub author: Option<String>,
+    pub dependencies: Option<Vec<String>>,
+    pub file_name: String,
+    pub file_size: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct MissingDep {
+    pub name: String,
+    pub required_version: Option<String>,
+    pub is_optional: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ModFull {
     pub name: String,
     pub title: String,

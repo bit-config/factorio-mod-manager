@@ -971,50 +971,73 @@ button { cursor: pointer; font-family: inherit; border: none; }
 }
 #toast small { color: var(--text3); font-size: 11px; font-family: "Share Tech Mono", monospace; }
 
-/* ── Method Toggle ────────────────────────────────────────────────────────── */
-.method-toggle {
+/* ── Login UI ─────────────────────────────────────────────────────────────── */
+.login-tabs {
   display: flex;
-  gap: 10px;
+  gap: 4px;
+  margin: 14px 0 16px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0;
 }
 
-.method-btn {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 14px 12px;
-  background: var(--bg3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius2);
-  color: var(--text2);
-  transition: border-color 0.15s, background 0.15s, color 0.15s;
+.login-tab {
+  padding: 7px 16px;
+  font-size: 13px;
+  font-weight: 500;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--text3);
   cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+  margin-bottom: -1px;
 }
-.method-btn:hover { border-color: var(--border2); color: var(--text); }
-.method-btn.active {
-  border-color: var(--accent);
-  background: var(--accent-dim);
-  color: var(--text);
+.login-tab:hover { color: var(--text2); }
+.login-tab.active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
 }
-.method-icon { font-size: 24px; }
-.method-label { font-size: 13px; font-weight: 600; }
-.method-desc { font-size: 11px; color: var(--text3); }
-.method-btn.active .method-desc { color: var(--text2); }
 
-/* SteamCMD status */
-.steamcmd-status {
+.login-status {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   padding: 10px 14px;
   border-radius: var(--radius);
   font-size: 13px;
-  font-weight: 500;
+  margin-bottom: 14px;
 }
-.steamcmd-status.ok { background: rgba(92,184,92,0.1); color: var(--green); border: 1px solid rgba(92,184,92,0.3); }
-.steamcmd-status.warn { background: rgba(232,160,32,0.1); color: var(--accent); border: 1px solid rgba(232,160,32,0.3); }
-.steamcmd-status small { font-size: 11px; font-family: "Share Tech Mono", monospace; color: var(--text3); font-weight: 400; }
+.login-status.ok {
+  background: rgba(92,184,92,0.1);
+  color: var(--green);
+  border: 1px solid rgba(92,184,92,0.3);
+}
+
+.login-error {
+  margin-top: 8px;
+  padding: 8px 12px;
+  background: rgba(231,76,60,0.1);
+  border: 1px solid rgba(231,76,60,0.3);
+  border-radius: var(--radius);
+  font-size: 12px;
+  color: #e74c3c;
+}
+.login-error.hidden { display: none; }
+.login-err-link { color: var(--accent); text-decoration: underline; }
+
+.settings-link {
+  font-size: 12px;
+  color: var(--accent);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.settings-link:hover { text-decoration: underline; }
+
+.btn-sm {
+  padding: 4px 10px;
+  font-size: 12px;
+}
 
 .field-hint { font-size: 11px; color: var(--text3); margin-top: 2px; }
 
@@ -1037,80 +1060,227 @@ button { cursor: pointer; font-family: inherit; border: none; }
   flex-wrap: wrap;
 }
 
-/* ── Workshop Picker ──────────────────────────────────────────────────────── */
-#workshop-picker-overlay {
-  display: flex;
-}
 
-.workshop-picker {
-  max-width: 540px;
-  padding: 28px;
-}
 
-.workshop-picker h3 {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text);
-  margin: 0 0 4px;
-  padding-right: 36px;
-}
-
-.workshop-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 12px;
-  max-height: 360px;
+/* ── Installed Mods View ──────────────────────────────────────────────────── */
+.installed-view {
+  padding: 24px 28px;
   overflow-y: auto;
+  height: 100%;
 }
 
-.workshop-item {
+.installed-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20px;
+  gap: 12px;
+}
+
+.installed-header h2 {
+  font-size: 1.3rem;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.installed-header-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.installed-count {
+  color: var(--text2);
+  font-size: 0.85rem;
+}
+
+.installed-table-wrap {
+  overflow-x: auto;
+}
+
+.installed-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+
+.installed-table thead th {
+  text-align: left;
+  padding: 8px 12px;
+  color: var(--text2);
+  font-weight: 600;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.installed-row {
+  border-bottom: 1px solid var(--border);
+  transition: background 0.15s;
+}
+
+.installed-row:hover { background: var(--bg3); }
+
+.installed-row td {
+  padding: 9px 12px;
+  vertical-align: middle;
+}
+
+.installed-name {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 12px 14px;
+  gap: 2px;
+}
+
+.installed-title {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.installed-name-id {
+  color: var(--text3);
+  font-size: 0.78rem;
+  font-family: monospace;
+}
+
+.installed-ver {
+  background: var(--bg4);
+  border: 1px solid var(--border2);
+  border-radius: 4px;
+  padding: 2px 7px;
+  font-size: 0.8rem;
+  font-family: monospace;
+  color: var(--accent);
+}
+
+.installed-size {
+  color: var(--text2);
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+
+.version-badge.small {
+  font-size: 0.72rem;
+  padding: 1px 5px;
+}
+
+/* Dependency badges in table */
+.dep-badge {
+  display: inline-block;
+  font-size: 0.72rem;
+  padding: 2px 6px;
+  border-radius: 3px;
+  margin: 1px 2px;
+  font-family: monospace;
+  cursor: default;
+}
+
+.dep-ok {
+  background: rgba(92, 184, 92, 0.12);
+  border: 1px solid rgba(92, 184, 92, 0.3);
+  color: #7dd87d;
+}
+
+.dep-missing {
+  background: rgba(192, 57, 43, 0.15);
+  border: 1px solid rgba(192, 57, 43, 0.4);
+  color: #e07060;
+}
+
+.dep-opt {
+  opacity: 0.7;
+  font-style: italic;
+}
+
+.dep-more {
+  background: var(--bg4);
+  border: 1px solid var(--border2);
+  color: var(--text2);
+}
+
+.deps-none { color: var(--text3); }
+
+/* Release row: dep icon */
+.release-deps-icon {
+  display: inline-block;
+  font-size: 0.75rem;
+  color: var(--text2);
+  margin-left: 4px;
+  opacity: 0.7;
+  cursor: default;
+}
+
+/* ── Dependency Warning Modal ─────────────────────────────────────────────── */
+.dep-modal-box {
+  max-width: 480px;
+  padding: 28px 32px;
+}
+
+.dep-modal-title {
+  font-size: 1.1rem;
+  color: #e07060;
+  margin-bottom: 10px;
+  font-weight: 600;
+}
+
+.dep-modal-desc {
+  color: var(--text2);
+  margin-bottom: 16px;
+  font-size: 0.9rem;
+}
+
+.dep-list {
+  list-style: none;
+  margin-bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dep-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: var(--radius);
   background: var(--bg3);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  cursor: pointer;
-  text-align: left;
-  transition: border-color 0.15s, background 0.15s;
 }
 
-.workshop-item:hover {
-  border-color: var(--accent);
-  background: var(--accent-dim);
+.dep-required {
+  border-left: 3px solid #e07060;
 }
 
-.workshop-item-title {
-  font-size: 13px;
-  font-weight: 600;
+.dep-optional {
+  border-left: 3px solid var(--border2);
+  opacity: 0.85;
+}
+
+.dep-name {
+  font-family: monospace;
+  font-size: 0.88rem;
   color: var(--text);
 }
 
-.workshop-item-id {
-  font-size: 11px;
-  font-family: "Share Tech Mono", monospace;
+.dep-ver {
+  font-size: 0.78rem;
+  color: var(--text2);
+  margin-left: auto;
+}
+
+.dep-opt-label {
+  font-size: 0.75rem;
   color: var(--text3);
+  font-style: italic;
 }
 
-.workshop-item-link {
-  font-size: 11px;
-  color: var(--accent);
-  text-decoration: none;
-  width: fit-content;
+.dep-modal-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
 }
-.workshop-item-link:hover { text-decoration: underline; }
-
-.workshop-open-link {
-  display: inline-block;
-  margin-top: 8px;
-  font-size: 12px;
-  color: var(--accent);
-  text-decoration: none;
-  cursor: pointer;
-}
-.workshop-open-link:hover { text-decoration: underline; }
 
 /* ── Scrollbar ────────────────────────────────────────────────────────────── */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
