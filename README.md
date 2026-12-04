@@ -41,24 +41,16 @@ By default, mods are saved to `%APPDATA%\Factorio\mods` on Windows — the same 
 
 ### Installation
 
-Download the installer for your platform from the [Releases](../../releases) page:
+Download the installer from the [Releases](../../releases) page:
 
 | Platform | File |
 |----------|------|
 | Windows | `Factorio.Mod.Manager_x.x.x_x64-setup.exe` |
-| Linux | `factorio-mod-manager_x.x.x_amd64.deb` or `.AppImage` |
-| macOS | `Factorio.Mod.Manager_x.x.x_x64.dmg` |
 
 ### Building from source
 
 Requirements: [Node.js 20+](https://nodejs.org), [pnpm 9+](https://pnpm.io), [Rust stable](https://rustup.rs)
 
-**Linux only** — install system dependencies first:
-```bash
-sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-```
-
-Then:
 ```bash
 pnpm install
 pnpm tauri build
@@ -99,38 +91,22 @@ Factorio Mod Manager — это десктопное приложение для
 
 > **Важно:** Аккаунт Factorio **бесплатный** — покупать игру не нужно. Зарегистрироваться можно на [factorio.com](https://factorio.com/signup).
 
-### Альтернативные способы управления модами
-
-Помимо этого приложения, существуют другие инструменты:
-
-- **Встроенный менеджер Factorio** — в самой игре есть раздел «Моды» для поиска и установки через официальный клиент
-- **[Factorio Mod Manager (fmm)](https://github.com/Factorio-Just-For-Fun/fmm)** — CLI-инструмент для управления профилями модов
-- **Браузер** — прямая загрузка через [mods.factorio.com](https://mods.factorio.com) с ручной установкой `.zip` в папку `mods`
-
 ### Папка загрузки
 
 По умолчанию моды сохраняются в `%APPDATA%\Factorio\mods` — ту самую папку, из которой Factorio читает моды автоматически. Путь можно изменить в настройках.
 
 ### Установка
 
-Скачайте установщик для вашей платформы со страницы [Releases](../../releases):
+Скачайте установщик со страницы [Releases](../../releases):
 
 | Платформа | Файл |
 |-----------|------|
 | Windows | `Factorio.Mod.Manager_x.x.x_x64-setup.exe` |
-| Linux | `factorio-mod-manager_x.x.x_amd64.deb` или `.AppImage` |
-| macOS | `Factorio.Mod.Manager_x.x.x_x64.dmg` |
 
 ### Сборка из исходников
 
 Требования: [Node.js 20+](https://nodejs.org), [pnpm 9+](https://pnpm.io), [Rust stable](https://rustup.rs)
 
-**Только для Linux** — установите системные зависимости:
-```bash
-sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-```
-
-Затем:
 ```bash
 pnpm install
 pnpm tauri build
