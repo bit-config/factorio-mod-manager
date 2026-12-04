@@ -387,6 +387,12 @@ button { cursor: pointer; font-family: inherit; border: none; }
   border-color: var(--border2);
   transform: translateY(-2px);
 }
+.mod-card.mod-installed {
+  border-color: rgba(92,184,92,0.3);
+}
+.mod-card.mod-installed:hover {
+  border-color: rgba(92,184,92,0.55);
+}
 
 .mod-thumb {
   position: relative;
@@ -411,6 +417,21 @@ button { cursor: pointer; font-family: inherit; border: none; }
   font-size: 36px;
   color: var(--text3);
   background: linear-gradient(135deg, var(--bg3) 0%, var(--bg4) 100%);
+}
+
+/* Badge showing ✓ or ↑ when mod is already installed */
+.installed-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  background: rgba(92,184,92,0.85);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 3px;
+  line-height: 1.4;
+  pointer-events: none;
 }
 
 .version-badge {
@@ -448,6 +469,13 @@ button { cursor: pointer; font-family: inherit; border: none; }
 .mod-owner {
   font-size: 11px;
   color: var(--text3);
+}
+
+.mod-installed-info {
+  font-size: 11px;
+  color: var(--green);
+  margin-bottom: 2px;
+  font-weight: 500;
 }
 
 .mod-summary {
@@ -514,6 +542,13 @@ button { cursor: pointer; font-family: inherit; border: none; }
   color: var(--green);
   border-color: rgba(92,184,92,0.3);
 }
+.btn-download.has-update {
+  background: rgba(232,160,32,0.2);
+  color: var(--accent);
+  border-color: rgba(232,160,32,0.5);
+  font-size: 18px;
+}
+.btn-download.has-update:hover { background: rgba(232,160,32,0.35); }
 
 .dl-progress { font-size: 10px; font-family: "Share Tech Mono", monospace; }
 
@@ -1276,10 +1311,17 @@ button { cursor: pointer; font-family: inherit; border: none; }
   font-style: italic;
 }
 
+.dep-status-icon {
+  margin-left: auto;
+  color: #e07060;
+  font-size: 0.85rem;
+}
+
 .dep-modal-actions {
   display: flex;
   gap: 10px;
   justify-content: flex-end;
+  flex-wrap: wrap;
 }
 
 /* ── Scrollbar ────────────────────────────────────────────────────────────── */

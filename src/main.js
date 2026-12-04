@@ -31,6 +31,8 @@ const ASSETS_BASE = "https://assets-mod.factorio.com";
 async function init() {
   await loadSettings();
   await Promise.all([loadCategories(), loadTags(), loadVersions()]);
+  // Load installed mods silently at startup so cards can show ✓ badges
+  invoke("scan_installed_mods").then(list => { state.installedMods = list; }).catch(() => {});
   renderApp();
   bindEvents();
   await fetchMods();
@@ -481,10 +483,33 @@ function renderModCard(mod) {
   const thumb = mod.thumbnail ? `${ASSETS_BASE}${mod.thumbnail}` : null;
   const dl = state.downloading[mod.name];
   const isDownloading = dl?.status === "downloading";
-  const isDone = dl?.status === "done";
+  const isJustDone = dl?.status === "done";
+
+  // Check if this mod (any version) is already installed
+  const installedEntry = state.installedMods.find(m => m.name === mod.name);
+  const isInstalled = !!installedEntry;
+
+  // Latest available version vs installed version
+  const latestVer = mod.latest_release?.version;
+  const installedVer = installedEntry?.version;
+  const hasUpdate = isInstalled && latestVer && installedVer && latestVer !== installedVer;
+
+  // Button state: downloading → progress; just done → ✓; installed (same ver) → ✓ installed; else → ↓
+  let btnClass = "btn-download";
+  let btnContent = "↓";
+  if (isDownloading) {
+    btnClass += " downloading";
+    btnContent = `<span class="dl-progress">${Math.round(dl.percent)}%</span>`;
+  } else if (isJustDone || (isInstalled && !hasUpdate)) {
+    btnClass += " done";
+    btnContent = "✓";
+  } else if (hasUpdate) {
+    btnClass += " has-update";
+    btnContent = "↑";
+  }
 
   return `
-    <div class="mod-card" data-action="open-mod" data-val="${escapeAttr(mod.name)}">
+    <div class="mod-card${isInstalled ? " mod-installed" : ""}" data-action="open-mod" data-val="${escapeAttr(mod.name)}">
       <div class="mod-thumb">
         ${thumb
           ? `<img src="${thumb}" alt="" loading="lazy"
@@ -493,17 +518,21 @@ function renderModCard(mod) {
           : `<div class="thumb-fallback">⚙</div>`}
         ${mod.latest_release?.info_json?.factorio_version
           ? `<span class="version-badge">${mod.latest_release.info_json.factorio_version}</span>` : ""}
+        ${isInstalled ? `<span class="installed-badge" title="${t("installed_badge_tip", installedVer)}">${hasUpdate ? "↑" : "✓"}</span>` : ""}
       </div>
       <div class="mod-body">
         <div class="mod-title">${escapeHtml(mod.title)}</div>
         <div class="mod-owner">by ${escapeHtml(mod.owner)}</div>
-        <div class="mod-summary">${escapeHtml(truncate(mod.summary || "", 90))}</div>
+        ${isInstalled ? `<div class="mod-installed-info">${hasUpdate
+          ? t("installed_update_hint", installedVer, latestVer)
+          : t("installed_hint", installedVer)}</div>` : ""}
+        <div class="mod-summary">${escapeHtml(truncate(mod.summary || "", isInstalled ? 70 : 90))}</div>
         <div class="mod-footer">
           <span class="mod-downloads">↓ ${mod.downloads_count ? formatNumber(mod.downloads_count) : "—"}</span>
           ${mod.category ? `<span class="mod-category">${escapeHtml(mod.category)}</span>` : ""}
-          <button class="btn-download ${isDone ? "done" : ""} ${isDownloading ? "downloading" : ""}"
-            data-action="quick-download" data-val="${escapeAttr(mod.name)}">
-            ${isDownloading ? `<span class="dl-progress">${Math.round(dl.percent)}%</span>` : isDone ? "✓" : "↓"}
+          <button class="${btnClass}" data-action="quick-download" data-val="${escapeAttr(mod.name)}"
+            title="${hasUpdate ? t("btn_update_tip", latestVer) : isInstalled ? t("btn_installed_tip") : t("btn_download_tip")}">
+            ${btnContent}
           </button>
         </div>
         ${isDownloading ? `<div class="progress-bar"><div class="progress-fill" style="width:${dl.percent}%"></div></div>` : ""}
@@ -702,13 +731,17 @@ async function downloadRelease(modName, downloadUrl, fileName, sha1, version) {
 }
 
 async function downloadWithDepCheck(modTitle, modName, downloadUrl, fileName, sha1, version, deps) {
-  // Check for missing dependencies
   if (deps.length > 0) {
     try {
       const missing = await invoke("check_mod_dependencies", { dependencies: deps });
       if (missing.length > 0) {
-        const proceed = await showDepWarning(modTitle, missing);
-        if (!proceed) return;
+        // "download_all" = true → fetch dep releases then download; false = skip; null = cancel
+        const choice = await showDepWarning(modTitle, missing);
+        if (choice === null) return; // cancelled
+        if (choice === true) {
+          // Download missing required deps first (optional ones skipped unless user wants)
+          await downloadDependencies(missing);
+        }
       }
     } catch (e) {
       console.warn("Dep check failed:", e);
@@ -717,9 +750,9 @@ async function downloadWithDepCheck(modTitle, modName, downloadUrl, fileName, sh
   await startDownload(modName, downloadUrl, fileName, sha1, version);
 }
 
+// Returns true (download all), false (skip deps), null (cancel)
 function showDepWarning(modTitle, missing) {
   return new Promise(resolve => {
-    // Remove any existing dep modal
     document.getElementById("dep-modal")?.remove();
 
     const required = missing.filter(d => !d.is_optional);
@@ -737,25 +770,58 @@ function showDepWarning(modTitle, missing) {
             <li class="dep-item dep-required">
               <span class="dep-name">${escapeHtml(d.name)}</span>
               ${d.required_version ? `<span class="dep-ver">${escapeHtml(t("dep_ver_required", d.required_version))}</span>` : ""}
+              <span class="dep-status-icon">✗</span>
             </li>`).join("")}
           ${optional.map(d => `
             <li class="dep-item dep-optional">
               <span class="dep-name">${escapeHtml(d.name)}</span>
               <span class="dep-opt-label">${t("dep_optional_label")}</span>
               ${d.required_version ? `<span class="dep-ver">${escapeHtml(t("dep_ver_required", d.required_version))}</span>` : ""}
+              <span class="dep-status-icon">✗</span>
             </li>`).join("")}
         </ul>
         <div class="dep-modal-actions">
           <button class="btn-secondary" id="dep-cancel">${t("dep_cancel")}</button>
-          <button class="btn-primary" id="dep-anyway">${t("dep_download_anyway")}</button>
+          <button class="btn-secondary" id="dep-anyway">${t("dep_download_anyway")}</button>
+          <button class="btn-primary" id="dep-all">⬇ ${t("dep_download_all")}</button>
         </div>
       </div>`;
     document.body.appendChild(modal);
 
-    modal.querySelector("#dep-cancel").onclick = () => { modal.remove(); resolve(false); };
-    modal.querySelector("#dep-anyway").onclick = () => { modal.remove(); resolve(true); };
-    modal.addEventListener("click", e => { if (e.target === modal) { modal.remove(); resolve(false); } });
+    modal.querySelector("#dep-cancel").onclick  = () => { modal.remove(); resolve(null); };
+    modal.querySelector("#dep-anyway").onclick  = () => { modal.remove(); resolve(false); };
+    modal.querySelector("#dep-all").onclick     = () => { modal.remove(); resolve(true); };
+    modal.addEventListener("click", e => { if (e.target === modal) { modal.remove(); resolve(null); } });
   });
+}
+
+// Fetch latest release info for each missing dep and download it
+async function downloadDependencies(missing) {
+  const toDownload = missing.filter(d => !d.is_optional);
+  if (!toDownload.length) return;
+
+  showToast(t("dep_downloading_deps", toDownload.length));
+
+  for (const dep of toDownload) {
+    try {
+      const mod = await invoke("get_mod_details", { name: dep.name });
+      if (!mod.latest_release) continue;
+      const rel = mod.latest_release;
+      // Recursively check that dep's deps too
+      const subDeps = rel.info_json?.dependencies || [];
+      if (subDeps.length > 0) {
+        try {
+          const subMissing = await invoke("check_mod_dependencies", { dependencies: subDeps });
+          if (subMissing.length > 0) await downloadDependencies(subMissing);
+        } catch (_) {}
+      }
+      await startDownload(dep.name, rel.download_url, rel.file_name, rel.sha1, rel.version);
+    } catch (err) {
+      showToast(t("dep_dep_failed", dep.name, String(err)));
+    }
+  }
+  // Refresh installed list after fetching deps
+  invoke("scan_installed_mods").then(list => { state.installedMods = list; }).catch(() => {});
 }
 
 async function startDownload(modName, downloadUrl, fileName, sha1, version) {
@@ -769,6 +835,13 @@ async function startDownload(modName, downloadUrl, fileName, sha1, version) {
     });
     state.downloading[modName] = { percent: 100, status: "done", version };
     state.downloading[vKey] = { percent: 100, status: "done" };
+    // Refresh installed list so the ✓ badge appears immediately on the card
+    invoke("scan_installed_mods").then(list => {
+      state.installedMods = list;
+      updateDownloadUI(modName);
+      // If installed view is open, re-render it
+      if (state.view === "installed") renderApp();
+    }).catch(() => {});
     updateDownloadUI(modName);
     setTimeout(() => showToast(t("downloaded_toast", fileName), path), 300);
   } catch (err) {

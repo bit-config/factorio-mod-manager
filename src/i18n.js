@@ -108,6 +108,14 @@ const translations = {
     err_download:   (e) => `Ошибка скачивания: ${e}`,
     err_generic:    (e) => `Ошибка: ${e}`,
 
+    // Mod card install status
+    installed_badge_tip: (v) => `Установлен v${v}`,
+    installed_hint: (v) => `✓ Установлен v${v}`,
+    installed_update_hint: (cur, latest) => `↑ v${cur} → v${latest}`,
+    btn_download_tip: "Скачать последнюю версию",
+    btn_installed_tip: "Уже установлен",
+    btn_update_tip: (v) => `Обновить до v${v}`,
+
     // Installed mods
     nav_installed: "Установлено",
     installed_title: "Установленные моды",
@@ -128,9 +136,11 @@ const translations = {
     dep_missing_desc: (mod) => `Для мода «${mod}» не установлены зависимости:`,
     dep_optional_label: "(необязательная)",
     dep_ver_required: (v) => `версия ≥ ${v}`,
-    dep_download_anyway: "Скачать всё равно",
-    dep_download_all: "Скачать с зависимостями",
+    dep_download_anyway: "Скачать без них",
+    dep_download_all: "Скачать всё",
     dep_cancel: "Отмена",
+    dep_downloading_deps: (n) => `Скачиваем зависимости (${n})...`,
+    dep_dep_failed: (name, err) => `Не удалось скачать ${name}: ${err}`,
 
     // Lang
     lang_ru: "RU",
@@ -253,9 +263,19 @@ const translations = {
     dep_missing_desc: (mod) => `Mod "${mod}" requires these dependencies:`,
     dep_optional_label: "(optional)",
     dep_ver_required: (v) => `version ≥ ${v}`,
-    dep_download_anyway: "Download anyway",
-    dep_download_all: "Download with dependencies",
+    dep_download_anyway: "Download without them",
+    dep_download_all: "Download all",
     dep_cancel: "Cancel",
+    dep_downloading_deps: (n) => `Downloading dependencies (${n})...`,
+    dep_dep_failed: (name, err) => `Failed to download ${name}: ${err}`,
+
+    // Mod card install status
+    installed_badge_tip: (v) => `Installed v${v}`,
+    installed_hint: (v) => `✓ Installed v${v}`,
+    installed_update_hint: (cur, latest) => `↑ v${cur} → v${latest}`,
+    btn_download_tip: "Download latest version",
+    btn_installed_tip: "Already installed",
+    btn_update_tip: (v) => `Update to v${v}`,
 
     lang_ru: "RU",
     lang_en: "EN",
