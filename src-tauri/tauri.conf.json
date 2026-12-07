@@ -35,9 +35,10 @@
       "icons/icon.ico",
       "icons/icon.icns"
     ],
-    "nsis": {
-      "installMode": "both",
-      "allowMultiple": false
+    "windows": {
+      "nsis": {
+        "installMode": "both"
+      }
     }
   },
   "plugins": {
