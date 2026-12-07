@@ -29,6 +29,9 @@ pub fn run() {
             commands::get_thumbnails,
             commands::scan_installed_mods,
             commands::check_mod_dependencies,
+            commands::get_mod_dependency_tree,
+            commands::delete_mod,
+            commands::find_dependents,
         ])
         .setup(|app| {
             let store_path = app

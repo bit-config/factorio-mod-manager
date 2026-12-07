@@ -19,6 +19,20 @@ pub struct NamelistResponse {
     pub results: Vec<ModEntry>,
 }
 
+// namelist + with_full=1 — results include releases[] for mods where latest_release=null
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ModEntryFull {
+    pub name: String,
+    pub latest_release: Option<Release>,
+    pub releases: Option<Vec<Release>>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct NamelistFullResponse {
+    pub pagination: Option<Pagination>,
+    pub results: Vec<ModEntryFull>,
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Pagination {
     pub count: u64,
@@ -79,6 +93,20 @@ pub struct MissingDep {
     pub name: String,
     pub required_version: Option<String>,
     pub is_optional: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct DepTreeEntry {
+    pub name: String,
+    pub required_version: Option<String>,
+    pub is_optional: bool,
+    pub installed: bool,
+    pub installed_version: Option<String>,
+    pub latest_version: Option<String>,
+    pub download_url: Option<String>,
+    pub file_name: Option<String>,
+    pub sha1: Option<String>,
+    pub children: Vec<DepTreeEntry>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

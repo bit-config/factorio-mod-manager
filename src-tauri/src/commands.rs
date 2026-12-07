@@ -7,6 +7,54 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager};
 
+/// Factorio built-in DLC / content that ships with the game — not downloadable mods.
+/// We skip these in dependency checks so they never appear as "missing".
+const BUILTIN_CONTENT: &[&str] = &[
+    "base", "core", "space-age", "elevated-rails", "quality", "recycler",
+];
+
+/// Parse a Factorio dependency string and return (name, required_version, is_optional, is_incompatible).
+/// Handles all sigil forms: `!`, `?`, `(?)`, `~`, `+`.
+fn parse_dep_str(s: &str) -> Option<(String, Option<String>, bool, bool)> {
+    let s = s.trim();
+    if s.is_empty() { return None; }
+
+    let is_incompatible = s.starts_with('!');
+    let is_optional = !is_incompatible && (s.starts_with('?') || s.starts_with("(?)") || s.starts_with("~ ") || s.starts_with("~\t"));
+
+    // Strip all leading sigils: !, ?, (?), ~, +
+    let stripped = s
+        .trim_start_matches('!')
+        .trim_start_matches("(?)")
+        .trim_start_matches('?')
+        .trim_start_matches('~')
+        .trim_start_matches('+')
+        .trim();
+
+    // Name is everything up to the first space or comparison operator
+    let name_end = stripped.find(|c: char| c == ' ' || c == '>' || c == '<' || c == '=')
+        .unwrap_or(stripped.len());
+    let name = stripped[..name_end].trim().to_string();
+    if name.is_empty() { return None; }
+
+    // Required version: after ">="
+    let required_version = if let Some(idx) = stripped.find(">=") {
+        Some(stripped[idx + 2..].trim().to_string())
+    } else {
+        None
+    };
+
+    Some((name, required_version, is_optional, is_incompatible))
+}
+
+/// Returns the best available release from a ModFull: latest_release first, else last in releases[].
+fn best_release(full: &crate::api::ModFull) -> Option<&crate::api::Release> {
+    if let Some(r) = &full.latest_release {
+        return Some(r);
+    }
+    full.releases.as_ref().and_then(|v| v.last())
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct AppSettings {
     pub download_path: Option<String>,
@@ -421,22 +469,6 @@ pub async fn download_mod(
     let dest_dir = PathBuf::from(&download_path);
     std::fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
 
-    let url = if has_auth {
-        format!(
-            "{}{}?username={}&token={}",
-            MODS_BASE, params.download_url, username, token
-        )
-    } else {
-        // Use re146.dev mirror — no auth needed
-        // file_name looks like "alien-biomes_0.8.1.zip", extract version from it
-        let version = params.file_name
-            .trim_end_matches(".zip")
-            .rsplit('_')
-            .next()
-            .unwrap_or("");
-        format!("https://mods-storage.re146.dev/{}/{}.zip", params.mod_name, version)
-    };
-
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::limited(10))
         .gzip(true)
@@ -445,19 +477,59 @@ pub async fn download_mod(
         .build()
         .map_err(|e| e.to_string())?;
 
-    let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
+    // Extract version from file_name: "alien-biomes_0.8.1.zip" → "0.8.1"
+    let version_from_file = params.file_name
+        .trim_end_matches(".zip")
+        .rsplit('_')
+        .next()
+        .unwrap_or("")
+        .to_string();
 
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        if status.as_u16() == 403 || body.contains("login") {
-            return Err("Неверный username или token. Проверьте настройки.".to_string());
+    // Build candidate URLs: mirror first (no auth), then official with auth if available
+    let mirror_url = format!(
+        "https://mods-storage.re146.dev/{}/{}.zip",
+        params.mod_name, version_from_file
+    );
+    let official_url = if has_auth {
+        format!(
+            "{}{}?username={}&token={}",
+            MODS_BASE, params.download_url, username, token
+        )
+    } else {
+        // Official without auth — may work for some free mods via CDN redirect
+        format!("{}{}", MODS_BASE, params.download_url)
+    };
+
+    // Try mirror first, fall back to official
+    let urls_to_try: Vec<String> = if has_auth {
+        // With auth: official first (always works), mirror as backup
+        vec![official_url, mirror_url]
+    } else {
+        // Without auth: mirror first, then official (may redirect to login)
+        vec![mirror_url, official_url]
+    };
+
+    let mut resp = None;
+    let mut last_err = String::new();
+    for url in &urls_to_try {
+        match client.get(url).send().await {
+            Ok(r) if r.status().is_success() => {
+                resp = Some(r);
+                break;
+            }
+            Ok(r) => {
+                last_err = format!("HTTP {}", r.status());
+            }
+            Err(e) => {
+                last_err = e.to_string();
+            }
         }
-        if status.as_u16() == 404 && !has_auth {
-            return Err("Мод не найден на зеркале re146.dev. Возможно, версия слишком новая — попробуйте позже.".to_string());
-        }
-        return Err(format!("Ошибка скачивания: HTTP {}", status));
     }
+
+    let resp = match resp {
+        Some(r) => r,
+        None => return Err(format!("Не удалось скачать мод. {}", last_err)),
+    };
 
     let total = resp.content_length().unwrap_or(0);
     let dest_path = dest_dir.join(&params.file_name);
@@ -898,69 +970,256 @@ pub async fn scan_installed_mods(app: AppHandle) -> Result<Vec<crate::api::Insta
     Ok(installed)
 }
 
+/// Delete a mod .zip file by its file_name. Returns the deleted file path.
+#[tauri::command]
+pub async fn delete_mod(app: AppHandle, file_name: String) -> Result<String, String> {
+    let settings = load_settings(&app);
+    let mods_dir = settings.download_path.unwrap_or_else(default_factorio_mods_path);
+    let path = std::path::Path::new(&mods_dir).join(&file_name);
+    if !path.exists() {
+        return Err(format!("Файл не найден: {}", file_name));
+    }
+    std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+/// For a list of installed mod names, find which other installed mods depend on them.
+/// Returns map: queried_name → list of dependent mod names
+#[tauri::command]
+pub async fn find_dependents(
+    app: AppHandle,
+    mod_names: Vec<String>,
+) -> Result<std::collections::HashMap<String, Vec<String>>, String> {
+    let installed = scan_installed_mods(app).await?;
+    let query_set: std::collections::HashSet<&str> = mod_names.iter().map(|s| s.as_str()).collect();
+
+    // For each queried mod, find all installed mods that depend on it
+    let mut result: std::collections::HashMap<String, Vec<String>> =
+        mod_names.iter().map(|n| (n.clone(), vec![])).collect();
+
+    for installed_mod in &installed {
+        // Skip the mod itself
+        if query_set.contains(installed_mod.name.as_str()) { continue; }
+        let deps = installed_mod.dependencies.as_deref().unwrap_or(&[]);
+        for dep_str in deps {
+            if let Some((dep_name, _, _, is_incompat)) = parse_dep_str(dep_str) {
+                if is_incompat { continue; }
+                if query_set.contains(dep_name.as_str()) {
+                    if let Some(list) = result.get_mut(&dep_name) {
+                        if !list.contains(&installed_mod.name) {
+                            list.push(installed_mod.name.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(result)
+}
+
 /// Given a list of dependency strings from info.json, return the ones that are not installed
 #[tauri::command]
 pub async fn check_mod_dependencies(
     app: AppHandle,
     dependencies: Vec<String>,
 ) -> Result<Vec<crate::api::MissingDep>, String> {
-    // Parse all installed mods' names
     let installed = scan_installed_mods(app).await?;
     let installed_names: std::collections::HashSet<String> = installed.iter().map(|m| m.name.clone()).collect();
 
     let mut missing: Vec<crate::api::MissingDep> = Vec::new();
 
     for dep_str in &dependencies {
-        let s = dep_str.trim();
+        let (name, required_version, is_optional, is_incompatible) = match parse_dep_str(dep_str) {
+            Some(p) => p,
+            None => continue,
+        };
 
-        // Skip base game and core
-        // Format examples:
-        //   "base >= 1.1"  — required
-        //   "? alien-biomes >= 0.6"  — optional
-        //   "! some-mod"   — incompatible (not needed)
-        //   "(?) some-mod" — optional (alternate notation)
+        if is_incompatible { continue; }
+        if BUILTIN_CONTENT.contains(&name.as_str()) { continue; }
+        if installed_names.contains(&name) { continue; }
 
-        let is_optional = s.starts_with('?') || s.starts_with("(?)");
-        let is_incompatible = s.starts_with('!');
-
-        if is_incompatible {
-            continue; // incompatibilities are not dependencies
-        }
-
-        // Strip leading sigils: ?, (?), ~
-        let stripped = s
-            .trim_start_matches("(?)")
-            .trim_start_matches('?')
-            .trim_start_matches('~')
-            .trim();
-
-        // Split on first space or ">=" / "<=" / ">" / "<" / "="
-        let parts: Vec<&str> = stripped.splitn(2, |c: char| c == ' ' || c == '>').collect();
-        let dep_name = parts[0].trim().to_string();
-
-        if dep_name == "base" || dep_name == "core" || dep_name.is_empty() {
-            continue;
-        }
-
-        if !installed_names.contains(&dep_name) {
-            // Extract required version if present
-            let required_version = if stripped.contains(">=") {
-                stripped.splitn(2, ">=").nth(1).map(|s| s.trim().to_string())
-            } else if stripped.contains('>') {
-                stripped.splitn(2, '>').nth(1).map(|s| s.trim().to_string())
-            } else {
-                None
-            };
-
-            missing.push(crate::api::MissingDep {
-                name: dep_name,
-                required_version,
-                is_optional,
-            });
-        }
+        missing.push(crate::api::MissingDep {
+            name,
+            required_version,
+            is_optional,
+        });
     }
 
     Ok(missing)
+}
+
+/// Fetch many mods at once using namelist API — single HTTP request for up to ~200 mods.
+/// Uses with_full=1 so mods with latest_release=null still return releases[] with the last entry.
+/// Returns map: name → (latest_version, download_url, file_name, sha1, deps[])
+async fn fetch_namelist(
+    client: &reqwest::Client,
+    names: &[String],
+) -> std::collections::HashMap<String, (String, String, String, String, Vec<String>)> {
+    if names.is_empty() { return std::collections::HashMap::new(); }
+
+    let namelist = names.join(",");
+    let url = format!(
+        "{}?namelist={}&page_size=max&with_full=1",
+        crate::api::MODS_API,
+        urlencoding::encode(&namelist)
+    );
+
+    let bytes = match client.get(&url).send().await {
+        Ok(r) => match r.bytes().await {
+            Ok(b) => b,
+            Err(_) => return std::collections::HashMap::new(),
+        },
+        Err(_) => return std::collections::HashMap::new(),
+    };
+
+    let list_resp = match serde_json::from_slice::<crate::api::NamelistFullResponse>(&bytes) {
+        Ok(r) => r,
+        Err(_) => return std::collections::HashMap::new(),
+    };
+
+    let mut map = std::collections::HashMap::new();
+    for entry in list_resp.results {
+        // Prefer latest_release; fall back to last item in releases[]
+        let best = entry.latest_release.clone().or_else(|| {
+            entry.releases.as_ref().and_then(|v| v.last().cloned())
+        });
+        if let Some(rel) = best {
+            let deps = rel.info_json.dependencies.clone().unwrap_or_default();
+            map.insert(entry.name, (rel.version, rel.download_url, rel.file_name, rel.sha1, deps));
+        }
+    }
+    map
+}
+
+/// BFS over dependency graph using namelist batching — O(depth) HTTP round-trips
+/// instead of O(total_mods) sequential requests.
+async fn collect_all_deps(
+    client: &reqwest::Client,
+    root_deps: Vec<String>,
+    installed_map: &std::collections::HashMap<String, String>,
+    root_name: &str,
+) -> Vec<crate::api::DepTreeEntry> {
+    // visited keeps names we've already enqueued (dedup)
+    let mut visited: std::collections::HashSet<String> = std::collections::HashSet::new();
+    visited.insert(root_name.to_string());
+    for b in BUILTIN_CONTENT { visited.insert(b.to_string()); }
+
+    // pending: list of (name, req_ver, is_optional) to fetch this round
+    // meta: remembered req_ver + is_optional per name (first-seen wins)
+    let mut meta: std::collections::HashMap<String, (Option<String>, bool)> = std::collections::HashMap::new();
+    let mut order: Vec<String> = vec![]; // insertion order
+
+    // Seed from root deps
+    for dep_str in &root_deps {
+        if let Some((name, req_ver, is_opt, is_incompat)) = parse_dep_str(dep_str) {
+            if is_incompat || BUILTIN_CONTENT.contains(&name.as_str()) { continue; }
+            if visited.insert(name.clone()) {
+                meta.insert(name.clone(), (req_ver, is_opt));
+                order.push(name);
+            }
+        }
+    }
+
+    let max_depth = 3u32;
+    let mut depth = 0u32;
+    let mut current_level: Vec<String> = order.clone();
+
+    while !current_level.is_empty() && depth < max_depth {
+        // Fetch all mods in this level in one (or a few) namelist requests
+        // Namelist URL can get long — batch at 50 names
+        let batch_size = 50;
+        let mut next_level: Vec<String> = vec![];
+
+        for chunk in current_level.chunks(batch_size) {
+            let chunk_names: Vec<String> = chunk.to_vec();
+            let fetched = fetch_namelist(client, &chunk_names).await;
+
+            // For each name in this chunk, discover sub-deps
+            for name in &chunk_names {
+                if let Some((_ver, _url, _file, _sha1, sub_deps)) = fetched.get(name) {
+                    for dep_str in sub_deps {
+                        if let Some((sub_name, sub_ver, sub_opt, sub_incompat)) = parse_dep_str(dep_str) {
+                            if sub_incompat || BUILTIN_CONTENT.contains(&sub_name.as_str()) { continue; }
+                            if visited.insert(sub_name.clone()) {
+                                meta.insert(sub_name.clone(), (sub_ver, sub_opt));
+                                order.push(sub_name.clone());
+                                next_level.push(sub_name);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        current_level = next_level;
+        depth += 1;
+    }
+
+    // Now fetch all collected names at once to build final entries
+    let all_names: Vec<String> = order.clone();
+    let mut all_data: std::collections::HashMap<String, (String, String, String, String, Vec<String>)> =
+        std::collections::HashMap::new();
+
+    for chunk in all_names.chunks(50) {
+        let chunk_names: Vec<String> = chunk.to_vec();
+        let fetched = fetch_namelist(client, &chunk_names).await;
+        all_data.extend(fetched);
+    }
+
+    // Build result in insertion order
+    order.iter().map(|name| {
+        let (req_ver, is_opt) = meta.get(name).cloned().unwrap_or((None, false));
+        let installed = installed_map.contains_key(name);
+        let installed_version = installed_map.get(name).cloned();
+
+        let (latest_version, download_url, file_name, sha1) = if let Some((ver, url, file, s, _)) = all_data.get(name) {
+            (Some(ver.clone()), Some(url.clone()), Some(file.clone()), Some(s.clone()))
+        } else {
+            (None, None, None, None)
+        };
+
+        crate::api::DepTreeEntry {
+            name: name.clone(),
+            required_version: req_ver,
+            is_optional: is_opt,
+            installed,
+            installed_version,
+            latest_version,
+            download_url,
+            file_name,
+            sha1,
+            children: vec![],
+        }
+    }).collect()
+}
+
+#[tauri::command]
+pub async fn get_mod_dependency_tree(
+    app: AppHandle,
+    mod_name: String,
+) -> Result<Vec<crate::api::DepTreeEntry>, String> {
+    let client = make_client();
+
+    // Fetch the root mod's details (need /full to get releases[] for mods with latest_release=null)
+    let url = format!("{}/{}/full", crate::api::MODS_API, mod_name);
+    let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
+    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+    let full: crate::api::ModFull = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("parse error: {}", e))?;
+
+    let rel = match best_release(&full) {
+        Some(r) => r,
+        None => return Ok(vec![]),
+    };
+    let root_deps = rel.info_json.dependencies.clone().unwrap_or_default();
+
+    // Build installed map
+    let installed = scan_installed_mods(app).await?;
+    let installed_map: std::collections::HashMap<String, String> =
+        installed.iter().map(|m| (m.name.clone(), m.version.clone())).collect();
+
+    let tree = collect_all_deps(&client, root_deps, &installed_map, &mod_name).await;
+    Ok(tree)
 }
 
 #[tauri::command]

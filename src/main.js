@@ -5,6 +5,31 @@ import { open as dialogOpen } from "@tauri-apps/plugin-dialog";
 import { t, setLang, getLang, getAvailableLangs } from "./i18n.js";
 import "./style.css";
 
+// Factorio built-in DLC/content — not downloadable mods
+const BUILTIN_CONTENT = new Set(["base", "core", "space-age", "elevated-rails", "quality", "recycler"]);
+
+// Parse a Factorio dependency string → { name, reqVer, isOptional, isIncompat } or null
+// Handles: "base >= 1.1", "? alien-biomes >= 0.6", "! bad-mod", "(?) Krastorio2", "~ optional", "+ required"
+function parseDep(str) {
+  const s = str.trim();
+  if (!s) return null;
+  const isIncompat  = s.startsWith("!");
+  const isOptional  = !isIncompat && (
+    s.startsWith("?") || s.startsWith("(?)") || s.startsWith("~ ") || s.startsWith("~\t") || s.startsWith("+ ")
+  );
+  // Strip leading sigil block: (?) | ! | ? | ~ | + then whitespace
+  const stripped = s
+    .replace(/^\(\?\)\s*/, "")   // (?) first — has parentheses
+    .replace(/^[!?~+]\s*/, "")   // single-char sigils
+    .trim();
+  const nameMatch = stripped.match(/^([^\s>=<!]+)/);
+  if (!nameMatch) return null;
+  const name = nameMatch[1];
+  if (!name) return null;
+  const reqVerMatch = stripped.match(/>=\s*(\S+)/);
+  return { name, reqVer: reqVerMatch ? reqVerMatch[1] : null, isOptional, isIncompat };
+}
+
 // ── State ──────────────────────────────────────────────────────────────────
 const state = {
   page: 1, pageSize: 20, query: "", sort: "most_downloads",
@@ -23,6 +48,10 @@ const state = {
   installedMods: [],
   installedLoading: false,
   installedError: null,
+  // Dependency tree view
+  depsView: null,       // { modName, modTitle, tree: DepTreeEntry[], loading, error }
+  // Bulk deps check result
+  missingDepsSummary: null,  // null | { count, deps: [{name,url,file,sha1,version}] }
 };
 
 const ASSETS_BASE = "https://assets-mod.factorio.com";
@@ -137,6 +166,13 @@ function handleClick(e) {
     case "set-lang":         changeLang(val); break;
     case "retry-fetch":      fetchMods(); break;
     case "refresh-installed": loadInstalledMods(); break;
+    case "open-deps":        e.stopPropagation(); openDepsView(val, el.dataset.title || val); break;
+    case "back-from-deps":   closeDepsView(); break;
+    case "download-missing-deps": downloadMissingFromTree(); break;
+    case "download-dep-item": downloadDepItem(el.dataset.name, el.dataset.url, el.dataset.file, el.dataset.sha1, el.dataset.version); break;
+    case "check-all-deps":   checkAllInstalledDeps(); break;
+    case "bulk-download-all-deps": bulkDownloadAllMissingDeps(); break;
+    case "delete-mod":       e.stopPropagation(); deleteMod(el.dataset.name, el.dataset.file, el.dataset.title); break;
   }
 }
 
@@ -165,7 +201,7 @@ function renderApp() {
         </div>
         <nav class="topbar-nav">
           <button class="nav-btn ${state.view === "browse" ? "active" : ""}" data-action="nav" data-val="browse">${t("nav_mods")}</button>
-          <button class="nav-btn ${state.view === "installed" ? "active" : ""}" data-action="nav" data-val="installed">${t("nav_installed")}</button>
+          <button class="nav-btn ${state.view === "installed" || state.view === "deps" ? "active" : ""}" data-action="nav" data-val="installed">${t("nav_installed")}</button>
           <button class="nav-btn ${state.view === "settings" ? "active" : ""}" data-action="nav" data-val="settings">${t("nav_settings")}</button>
         </nav>
         <div class="topbar-right">
@@ -182,7 +218,10 @@ function renderApp() {
         </div>
       </header>
       <main class="main-content" id="main-content">
-        ${state.view === "browse" ? renderBrowseView() : state.view === "installed" ? renderInstalledView() : renderSettingsView()}
+        ${state.view === "browse" ? renderBrowseView()
+          : state.view === "installed" ? renderInstalledView()
+          : state.view === "deps" ? renderDepsView()
+          : renderSettingsView()}
       </main>
     </div>
     <div id="mod-modal" class="modal-overlay hidden" data-action="modal-backdrop">
@@ -397,6 +436,15 @@ function renderInstalledView() {
         <h2>${t("installed_title")}</h2>
         <div class="installed-header-right">
           ${mods.length ? `<span class="installed-count">${t("installed_count", mods.length)}</span>` : ""}
+          ${state.missingDepsSummary?.count > 0
+            ? `<button class="btn-primary btn-sm" data-action="bulk-download-all-deps">
+                 ⬇ ${t("bulk_download_missing", state.missingDepsSummary.count)}
+               </button>`
+            : state.missingDepsSummary?.count === 0
+              ? `<span class="deps-all-ok" style="font-size:0.8rem">✓ ${t("deps_all_ok")}</span>`
+              : mods.length
+                ? `<button class="btn-secondary btn-sm" data-action="check-all-deps">${t("check_all_deps")}</button>`
+                : ""}
           <button class="btn-secondary btn-sm" data-action="refresh-installed">${t("installed_refresh")}</button>
         </div>
       </div>
@@ -416,10 +464,16 @@ function renderInstalledView() {
                 <th>${t("installed_col_author")}</th>
                 <th>${t("installed_col_size")}</th>
                 <th>${t("installed_deps")}</th>
+                <th></th>
               </tr>
             </thead>
             <tbody>
-              ${mods.map(mod => `
+              ${mods.map(mod => {
+                const hasDeps = (mod.dependencies || []).some(d => {
+                  const p = parseDep(d);
+                  return p && !p.isIncompat && !BUILTIN_CONTENT.has(p.name);
+                });
+                return `
                 <tr class="installed-row">
                   <td class="installed-name">
                     <span class="installed-title">${escapeHtml(mod.title || mod.name)}</span>
@@ -430,34 +484,222 @@ function renderInstalledView() {
                   <td>${escapeHtml(mod.author || "—")}</td>
                   <td class="installed-size">${formatBytes(mod.file_size)}</td>
                   <td>${renderDepsBadges(mod.dependencies)}</td>
-                </tr>`).join("")}
+                  <td class="installed-actions">
+                    ${hasDeps
+                      ? `<button class="btn-secondary btn-sm" data-action="open-deps" data-val="${escapeAttr(mod.name)}" data-title="${escapeAttr(mod.title || mod.name)}">${t("view_deps")}</button>`
+                      : ""}
+                    <button class="btn-delete btn-sm" data-action="delete-mod"
+                      data-name="${escapeAttr(mod.name)}"
+                      data-file="${escapeAttr(mod.file_name)}"
+                      data-title="${escapeAttr(mod.title || mod.name)}"
+                      title="${t("delete_mod")}">🗑</button>
+                  </td>
+                </tr>`;
+              }).join("")}
             </tbody>
           </table>
         </div>`}
     </div>`;
 }
 
+// ── Dependency Tree View ───────────────────────────────────────────────────
+function renderDepsView() {
+  const dv = state.depsView;
+  if (!dv) return `<div class="deps-page"><div class="modal-loading"><div class="spinner"></div></div></div>`;
+
+  const headerHtml = (extra = "") => `
+    <div class="deps-page-header">
+      <div class="deps-page-header-inner">
+        <button class="btn-secondary btn-sm" data-action="back-from-deps">← ${t("back")}</button>
+        <div class="deps-page-title-wrap">
+          <h2>${t("deps_page_title")} <span class="deps-mod-name">${escapeHtml(dv.modTitle)}</span></h2>
+          ${extra}
+        </div>
+      </div>
+    </div>`;
+
+  if (dv.loading) {
+    return `
+      <div class="deps-page">
+        ${headerHtml(`<span class="deps-no-deps">${t("deps_loading")}</span>`)}
+        <div class="modal-loading" style="flex:1"><div class="spinner"></div></div>
+      </div>`;
+  }
+
+  if (dv.error) {
+    return `
+      <div class="deps-page">
+        ${headerHtml()}
+        <div class="error-state" style="flex:1"><p>${escapeHtml(dv.error)}</p></div>
+      </div>`;
+  }
+
+  const tree = dv.tree || [];
+  const allMissing = collectMissingDeps(tree);
+
+  return `
+    <div class="deps-page">
+      <div class="deps-page-header">
+        <div class="deps-page-header-inner">
+          <button class="btn-secondary btn-sm" data-action="back-from-deps">← ${t("back")}</button>
+          <div class="deps-page-title-wrap">
+            <h2>${t("deps_page_title")} <span class="deps-mod-name">${escapeHtml(dv.modTitle)}</span></h2>
+            ${tree.length === 0
+              ? `<span class="deps-no-deps">${t("deps_none")}</span>`
+              : `<span class="deps-summary">${t("deps_total", tree.length)}${allMissing.length > 0
+                  ? ` · <span class="deps-missing-count">${t("deps_missing_count", allMissing.length)}</span>`
+                  : ` · <span class="deps-all-ok">✓ ${t("deps_all_ok")}</span>`}</span>`}
+          </div>
+          ${allMissing.length > 0
+            ? `<button class="btn-primary deps-download-all" data-action="download-missing-deps">
+                 ⬇ ${t("deps_download_missing", allMissing.length)}
+               </button>`
+            : ""}
+        </div>
+      </div>
+      ${tree.length === 0
+        ? `<div class="empty-state" style="flex:1"><div class="empty-icon">✓</div><p>${t("deps_none")}</p></div>`
+        : `<div class="deps-tree">${renderDepTree(tree)}</div>`}
+    </div>`;
+}
+
+function collectMissingDeps(entries) {
+  const seen = new Set();
+  const result = [];
+  function walk(list) {
+    for (const e of list) {
+      const isInstalled = e.installed || state.installedMods.some(m => m.name === e.name);
+      if (!e.is_optional && !isInstalled && !seen.has(e.name) && e.download_url) {
+        seen.add(e.name);
+        result.push(e);
+      }
+      if (e.children?.length) walk(e.children);
+    }
+  }
+  walk(entries);
+  return result;
+}
+
+function renderDepTree(entries) {
+  return entries.map(e => {
+    const dl = state.downloading[e.name];
+    const isDownloading = dl?.status === "downloading";
+    const isDone = dl?.status === "done";
+
+    const installedEntry = state.installedMods.find(m => m.name === e.name);
+    const isInstalled = e.installed || !!installedEntry || isDone;
+    const installedVersion = e.installed_version || installedEntry?.version || "";
+
+    let rowClass = "dep-row";
+    if (isInstalled)      rowClass += " dep-row-ok";
+    else if (e.is_optional) rowClass += " dep-row-opt";
+    else                  rowClass += " dep-row-missing";
+
+    const icon = isInstalled ? "✓" : e.is_optional ? "○" : "✗";
+
+    let statusHtml = "";
+    if (isInstalled) {
+      statusHtml = `<span class="dep-status-ok">✓ v${escapeHtml(installedVersion)}</span>`;
+    } else if (isDownloading) {
+      statusHtml = `<span class="dep-status-dl">↓ ${Math.round(dl.percent)}%</span>`;
+    } else if (e.latest_version) {
+      statusHtml = `<span class="dep-status-ver">v${escapeHtml(e.latest_version)}</span>`;
+    }
+
+    let btnHtml = "";
+    if (!isInstalled) {
+      if (e.download_url) {
+        btnHtml = `<button class="dep-dl-btn${isDownloading ? " dep-dl-btn-active" : ""}"
+          data-action="download-dep-item"
+          data-name="${escapeAttr(e.name)}"
+          data-url="${escapeAttr(e.download_url)}"
+          data-file="${escapeAttr(e.file_name || "")}"
+          data-sha1="${escapeAttr(e.sha1 || "")}"
+          data-version="${escapeAttr(e.latest_version || "")}">
+          ${isDownloading ? `${Math.round(dl.percent)}%` : `↓ ${t("download")}`}
+        </button>`;
+      } else {
+        btnHtml = `<button class="dep-dl-btn dep-dl-btn-na" disabled>↓ ${t("download")}</button>`;
+      }
+    }
+
+    return `
+      <div class="${rowClass}">
+        <span class="dep-col-icon">${icon}</span>
+        <span class="dep-col-name">${escapeHtml(e.name)}</span>
+        <span class="dep-col-req">${e.required_version ? `≥ ${escapeHtml(e.required_version)}` : ""}</span>
+        <span class="dep-col-tag">${e.is_optional ? `<span class="dep-tag-opt">${t("dep_optional_label")}</span>` : ""}</span>
+        <span class="dep-col-status">${statusHtml}</span>
+        <span class="dep-col-btn">${btnHtml}</span>
+        ${isDownloading ? `<div class="dep-progress-bar"><div class="dep-progress-fill" style="width:${dl.percent}%"></div></div>` : ""}
+      </div>`;
+  }).join("");
+}
+
+async function openDepsView(modName, modTitle) {
+  // Close modal if open
+  closeModal();
+  state.view = "deps";
+  state.depsView = { modName, modTitle, tree: [], loading: true, error: null };
+  renderApp();
+  try {
+    const tree = await invoke("get_mod_dependency_tree", { modName });
+    state.depsView = { modName, modTitle, tree, loading: false, error: null };
+  } catch (e) {
+    state.depsView = { modName, modTitle, tree: [], loading: false, error: String(e) };
+  }
+  renderApp();
+}
+
+function closeDepsView() {
+  state.view = "installed";
+  state.depsView = null;
+  renderApp();
+}
+
+async function downloadMissingFromTree() {
+  if (!state.depsView?.tree) return;
+  const missing = collectMissingDeps(state.depsView.tree);
+  if (!missing.length) return;
+  showToast(t("dep_downloading_deps", missing.length));
+  for (const dep of missing) {
+    if (dep.download_url && dep.file_name) {
+      await startDownload(dep.name, dep.download_url, dep.file_name, dep.sha1 || null, dep.latest_version || null);
+      // Re-render to update checkmarks
+      renderApp();
+    }
+  }
+  // Refresh installed list
+  invoke("scan_installed_mods").then(list => {
+    state.installedMods = list;
+    renderApp();
+  }).catch(() => {});
+}
+
+async function downloadDepItem(name, downloadUrl, fileName, sha1, version) {
+  await startDownload(name, downloadUrl, fileName, sha1 || null, version || null);
+  // Update the deps view
+  invoke("scan_installed_mods").then(list => {
+    state.installedMods = list;
+    if (state.view === "deps") renderApp();
+  }).catch(() => {});
+}
+
 function renderDepsBadges(deps) {
   if (!deps?.length) return `<span class="deps-none">—</span>`;
-  const filtered = deps.filter(d => {
-    const s = d.trim();
-    if (s.startsWith("!")) return false;
-    const name = s.replace(/^[\?~\(\?\ )]+/, "").split(/[\s><=]/)[0].trim();
-    return name !== "base" && name !== "core" && name !== "";
-  });
+  const filtered = deps.map(parseDep).filter(p => p && !p.isIncompat && !BUILTIN_CONTENT.has(p.name));
   if (!filtered.length) return `<span class="deps-none">—</span>`;
-  return filtered.slice(0, 4).map(d => {
-    const isOpt = d.trim().startsWith("?") || d.trim().startsWith("(?)");
-    const name = d.trim().replace(/^[\?~\(\?\ )]+/, "").split(/[\s><=]/)[0].trim();
-    const installed = state.installedMods.some(m => m.name === name);
-    return `<span class="dep-badge ${installed ? "dep-ok" : "dep-missing"} ${isOpt ? "dep-opt" : ""}"
-      title="${escapeHtml(d)}">${escapeHtml(name)}${installed ? " ✓" : " ✗"}</span>`;
-  }).join("") + (filtered.length > 4 ? `<span class="dep-badge dep-more">+${filtered.length - 4}</span>` : "");
+  return filtered.slice(0, 5).map(p => {
+    const installed = state.installedMods.some(m => m.name === p.name);
+    return `<span class="dep-badge ${installed ? "dep-ok" : "dep-missing"} ${p.isOptional ? "dep-opt" : ""}"
+      title="${escapeHtml(p.name + (p.reqVer ? ' >= ' + p.reqVer : ''))}">${escapeHtml(p.name)}${installed ? " ✓" : " ✗"}</span>`;
+  }).join("") + (filtered.length > 5 ? `<span class="dep-badge dep-more">+${filtered.length - 5}</span>` : "");
 }
 
 async function loadInstalledMods() {
   state.installedLoading = true;
   state.installedError = null;
+  state.missingDepsSummary = null;
   renderApp();
   try {
     state.installedMods = await invoke("scan_installed_mods");
@@ -466,6 +708,206 @@ async function loadInstalledMods() {
   }
   state.installedLoading = false;
   renderApp();
+}
+
+// Collect all deps from all installed mods and find which are missing
+async function checkAllInstalledDeps() {
+  showToast(t("checking_all_deps"));
+  const installedNames = new Set(state.installedMods.map(m => m.name));
+  const seen = new Set([...installedNames, ...BUILTIN_CONTENT]);
+  const missing = []; // { name, url, file, sha1, version }
+
+  // Gather all unique dep names across installed mods
+  const toFetch = new Map(); // name → { reqVer, isOpt }
+  for (const mod of state.installedMods) {
+    for (const depStr of (mod.dependencies || [])) {
+      const p = parseDep(depStr);
+      if (!p || p.isIncompat || BUILTIN_CONTENT.has(p.name)) continue;
+      if (!installedNames.has(p.name) && !toFetch.has(p.name)) {
+        toFetch.set(p.name, { reqVer: p.reqVer, isOpt: p.isOptional });
+      }
+    }
+  }
+
+  if (toFetch.size === 0) {
+    state.missingDepsSummary = { count: 0, deps: [] };
+    renderApp();
+    return;
+  }
+
+  // Fetch release info for all missing in parallel (batches of 10)
+  const names = [...toFetch.keys()];
+  const batchSize = 10;
+  for (let i = 0; i < names.length; i += batchSize) {
+    const batch = names.slice(i, i + batchSize);
+    const results = await Promise.allSettled(
+      batch.map(name => invoke("get_mod_details", { name }).then(mod => {
+        const rel = mod.latest_release || (mod.releases?.length ? mod.releases[mod.releases.length - 1] : null);
+        if (!rel) return null;
+        const meta = toFetch.get(name);
+        return { name, url: rel.download_url, file: rel.file_name, sha1: rel.sha1, version: rel.version, isOpt: meta?.isOpt };
+      }))
+    );
+    for (const r of results) {
+      if (r.status === "fulfilled" && r.value && !r.value.isOpt) {
+        missing.push(r.value);
+      }
+    }
+  }
+
+  state.missingDepsSummary = { count: missing.length, deps: missing };
+  renderApp();
+  showToast(missing.length > 0 ? t("found_missing", missing.length) : `✓ ${t("deps_all_ok")}`);
+}
+
+async function bulkDownloadAllMissingDeps() {
+  if (!state.missingDepsSummary?.deps?.length) return;
+  const deps = state.missingDepsSummary.deps;
+  showToast(t("dep_downloading_deps", deps.length));
+  for (const dep of deps) {
+    await startDownload(dep.name, dep.url, dep.file, dep.sha1 || null, dep.version || null);
+  }
+  // Refresh and re-check
+  invoke("scan_installed_mods").then(list => {
+    state.installedMods = list;
+    state.missingDepsSummary = null;
+    renderApp();
+  }).catch(() => {});
+}
+
+// ── Delete Mod ─────────────────────────────────────────────────────────────
+async function deleteMod(modName, fileName, modTitle) {
+  // Collect the mod's own installed dependencies (candidates to delete together)
+  const modEntry = state.installedMods.find(m => m.name === modName);
+  const ownDeps = [];
+  if (modEntry?.dependencies) {
+    for (const depStr of modEntry.dependencies) {
+      const p = parseDep(depStr);
+      if (!p || p.isIncompat || BUILTIN_CONTENT.has(p.name)) continue;
+      const installed = state.installedMods.find(m => m.name === p.name);
+      if (installed) ownDeps.push({ name: p.name, file: installed.file_name, isOptional: p.isOptional });
+    }
+  }
+
+  // Also find which other mods depend on this one (reverse deps)
+  let reverseDeps = [];
+  try {
+    const result = await invoke("find_dependents", { modNames: [modName] });
+    reverseDeps = result[modName] || [];
+  } catch (e) { console.warn("find_dependents failed:", e); }
+
+  const confirmed = await showDeleteConfirm(modTitle || modName, ownDeps, reverseDeps);
+  if (!confirmed) return;
+
+  // Build delete list: always delete the mod itself
+  const toDelete = [{ name: modName, file: fileName }];
+
+  if (confirmed === "with-deps") {
+    // Delete own deps that are not needed by other installed mods
+    for (const dep of ownDeps) {
+      // Check if any OTHER installed mod (except modName) also requires this dep
+      const neededByOther = state.installedMods.some(m => {
+        if (m.name === modName) return false;
+        return (m.dependencies || []).some(ds => {
+          const p = parseDep(ds);
+          return p && p.name === dep.name && !p.isIncompat;
+        });
+      });
+      if (!neededByOther) toDelete.push(dep);
+    }
+    // Also delete mods that depend on this one (they'll be broken anyway)
+    for (const depName of reverseDeps) {
+      const found = state.installedMods.find(m => m.name === depName);
+      if (found && !toDelete.find(d => d.name === depName)) {
+        toDelete.push({ name: depName, file: found.file_name });
+      }
+    }
+  }
+
+  let failed = [];
+  for (const item of toDelete) {
+    try {
+      await invoke("delete_mod", { fileName: item.file });
+    } catch (e) {
+      failed.push(item.name);
+    }
+  }
+
+  if (failed.length) {
+    showToast(t("delete_failed", failed.join(", ")));
+  } else {
+    showToast(t("deleted_toast", toDelete.length));
+  }
+
+  state.installedMods = await invoke("scan_installed_mods").catch(() => state.installedMods);
+  state.missingDepsSummary = null;
+  renderApp();
+}
+
+function showDeleteConfirm(modTitle, ownDeps, reverseDeps) {
+  return new Promise(resolve => {
+    document.getElementById("delete-modal")?.remove();
+
+    const modal = document.createElement("div");
+    modal.id = "delete-modal";
+    modal.className = "modal-overlay";
+
+    // Deps that are safe to delete with the mod (not needed by others)
+    const safeToDelete = ownDeps.filter(dep => {
+      return !state.installedMods.some(m => {
+        const modEntry = state.installedMods.find(x => x.name === dep.name);
+        if (!modEntry) return false;
+        // already filtered in deleteMod, just show all own deps here
+        return false;
+      });
+    });
+    const allOwnDeps = ownDeps;
+    const hasOwnDeps = allOwnDeps.length > 0;
+    const hasRevDeps = reverseDeps.length > 0;
+    const totalWithDeps = 1 + allOwnDeps.length + reverseDeps.length;
+
+    modal.innerHTML = `
+      <div class="modal-box del-modal-box">
+        <h3 class="del-modal-title">🗑 ${t("delete_confirm_title")}</h3>
+        <p class="del-modal-desc">${t("delete_confirm_desc", escapeHtml(modTitle))}</p>
+
+        ${hasOwnDeps ? `
+          <div class="del-section">
+            <div class="del-section-label">Зависимости мода (будут удалены вместе):</div>
+            <div class="del-dep-list">
+              ${allOwnDeps.map(d => `
+                <div class="del-dep-row">
+                  <span class="del-dep-name">${escapeHtml(d.name)}</span>
+                  ${d.isOptional ? `<span class="del-dep-tag">необязательная</span>` : ""}
+                </div>`).join("")}
+            </div>
+          </div>` : ""}
+
+        ${hasRevDeps ? `
+          <div class="del-section del-section-warn">
+            <div class="del-section-label warn">⚠ Эти моды зависят от удаляемого и перестанут работать:</div>
+            <div class="del-dep-list">
+              ${reverseDeps.map(d => `<div class="del-dep-row"><span class="del-dep-name">${escapeHtml(d)}</span></div>`).join("")}
+            </div>
+          </div>` : ""}
+
+        <div class="del-modal-actions">
+          <button class="btn-secondary" id="del-cancel">${t("dep_cancel")}</button>
+          <button class="btn-delete-action" id="del-only">Удалить только этот мод</button>
+          ${hasOwnDeps || hasRevDeps
+            ? `<button class="btn-delete-action btn-delete-all" id="del-with-deps">
+                Удалить всё (${totalWithDeps})
+               </button>`
+            : ""}
+        </div>
+      </div>`;
+
+    document.body.appendChild(modal);
+    modal.querySelector("#del-cancel").onclick = () => { modal.remove(); resolve(false); };
+    modal.querySelector("#del-only").onclick   = () => { modal.remove(); resolve("only"); };
+    modal.querySelector("#del-with-deps")?.addEventListener("click", () => { modal.remove(); resolve("with-deps"); });
+    modal.addEventListener("click", e => { if (e.target === modal) { modal.remove(); resolve(false); } });
+  });
 }
 
 // ── Mod Cards ──────────────────────────────────────────────────────────────
@@ -615,6 +1057,7 @@ function renderModModal(mod) {
         ${mod.homepage ? `<a class="modal-link" data-action="open-external" data-val="${escapeAttr(mod.homepage)}">${t("website")}</a>` : ""}
         ${mod.source_url ? `<a class="modal-link" data-action="open-external" data-val="${escapeAttr(mod.source_url)}">${t("source_code")}</a>` : ""}
         <a class="modal-link" data-action="open-external" data-val="https://mods.factorio.com/mod/${escapeAttr(mod.name)}">${t("mod_page")}</a>
+        <button class="modal-link modal-deps-btn" data-action="open-deps" data-val="${escapeAttr(mod.name)}" data-title="${escapeAttr(mod.title)}">⚙ ${t("view_deps")}</button>
       </div>
       <div class="modal-releases">
         <h3>${t("versions_title")}</h3>
@@ -626,12 +1069,10 @@ function renderModModal(mod) {
             const isDownloading = rdl?.status === "downloading";
             const isDone = rdl?.status === "done";
             const deps = rel.info_json?.dependencies || [];
-            const hasDeps = deps.filter(d => {
-              const s = d.trim();
-              if (s.startsWith("!")) return false;
-              const name = s.replace(/^[\?~\(\?\ )]+/, "").split(/[\s><=]/)[0].trim();
-              return name !== "base" && name !== "core" && name !== "";
-            }).length > 0;
+            const hasDeps = deps.some(d => {
+              const p = parseDep(d);
+              return p && !p.isIncompat && !BUILTIN_CONTENT.has(p.name);
+            });
             return `
               <div class="release-row">
                 <div class="release-info">
@@ -711,8 +1152,9 @@ function clearSearch() {
 async function quickDownload(modName) {
   try {
     const mod = await invoke("get_mod_details", { name: modName });
-    if (!mod.latest_release) { alert(t("err_no_releases")); return; }
-    const rel = mod.latest_release;
+    // Some mods have latest_release=null but have releases[] — pick the last one
+    const rel = mod.latest_release || (mod.releases?.length ? mod.releases[mod.releases.length - 1] : null);
+    if (!rel) { alert(t("err_no_releases")); return; }
     const deps = rel.info_json?.dependencies || [];
     await downloadWithDepCheck(mod.title || modName, modName, rel.download_url, rel.file_name, rel.sha1, rel.version, deps);
   } catch (e) { alert(t("err_generic", e)); }
@@ -795,24 +1237,27 @@ function showDepWarning(modTitle, missing) {
   });
 }
 
-// Fetch latest release info for each missing dep and download it
-async function downloadDependencies(missing) {
-  const toDownload = missing.filter(d => !d.is_optional);
+// Fetch latest release info for each missing dep and download it recursively (deduplicated)
+async function downloadDependencies(missing, _visited = new Set()) {
+  const toDownload = missing.filter(d => !d.is_optional && !_visited.has(d.name));
   if (!toDownload.length) return;
 
   showToast(t("dep_downloading_deps", toDownload.length));
 
   for (const dep of toDownload) {
+    _visited.add(dep.name);
     try {
       const mod = await invoke("get_mod_details", { name: dep.name });
-      if (!mod.latest_release) continue;
-      const rel = mod.latest_release;
+      // Always use latest available release (latest_release OR last in releases[])
+      const rel = mod.latest_release
+        || (mod.releases?.length ? mod.releases[mod.releases.length - 1] : null);
+      if (!rel) { showToast(t("dep_dep_failed", dep.name, "no releases")); continue; }
       // Recursively check that dep's deps too
       const subDeps = rel.info_json?.dependencies || [];
       if (subDeps.length > 0) {
         try {
           const subMissing = await invoke("check_mod_dependencies", { dependencies: subDeps });
-          if (subMissing.length > 0) await downloadDependencies(subMissing);
+          if (subMissing.length > 0) await downloadDependencies(subMissing, _visited);
         } catch (_) {}
       }
       await startDownload(dep.name, rel.download_url, rel.file_name, rel.sha1, rel.version);
@@ -857,6 +1302,29 @@ function updateDownloadUI(modName) {
   if (state.selectedMod?.name === modName) {
     const box = document.getElementById("modal-box");
     if (box) box.innerHTML = renderModModal(state.selectedMod);
+  }
+  // Update deps page tree items
+  if (state.view === "deps") {
+    document.querySelectorAll(`[data-action="download-dep-item"][data-name="${CSS.escape(modName)}"]`).forEach(btn => {
+      if (!dl) return;
+      const row = btn.closest(".dep-row");
+      if (dl.status === "downloading") {
+        btn.textContent = `${Math.round(dl.percent)}%`;
+        btn.classList.add("dep-dl-btn-active");
+        if (row) {
+          let pb = row.querySelector(".dep-progress-bar");
+          if (!pb) {
+            pb = document.createElement("div");
+            pb.className = "dep-progress-bar";
+            pb.innerHTML = `<div class="dep-progress-fill"></div>`;
+            row.appendChild(pb);
+          }
+          pb.querySelector(".dep-progress-fill").style.width = `${dl.percent}%`;
+        }
+      } else if (dl.status === "done") {
+        renderApp();
+      }
+    });
   }
   const grid = document.getElementById("mods-grid");
   if (!grid) return;

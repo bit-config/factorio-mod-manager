@@ -1324,6 +1324,353 @@ button { cursor: pointer; font-family: inherit; border: none; }
   flex-wrap: wrap;
 }
 
+/* ── Dependency Tree Page ────────────────────────────────────────────────── */
+.deps-page {
+  padding: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.deps-page-header {
+  padding: 16px 24px;
+  flex-shrink: 0;
+  background: var(--bg2);
+  border-bottom: 1px solid var(--border);
+}
+
+.deps-page-header-inner {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.deps-page-title-wrap {
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.deps-page-title-wrap h2 {
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.deps-mod-name {
+  color: var(--accent);
+}
+
+.deps-summary {
+  font-size: 0.82rem;
+  color: var(--text2);
+}
+
+.deps-missing-count {
+  color: #e07060;
+  font-weight: 600;
+}
+
+.deps-all-ok {
+  color: var(--green);
+  font-weight: 600;
+}
+
+.deps-no-deps {
+  font-size: 0.82rem;
+  color: var(--text3);
+}
+
+.deps-download-all {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.deps-tree {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 16px 24px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+/* ── Dependency rows (table-like grid) ───────────────────────────────────── */
+.dep-row {
+  display: grid;
+  grid-template-columns: 20px 1fr 80px 90px 110px 100px;
+  grid-template-rows: auto auto;
+  align-items: center;
+  gap: 0 8px;
+  padding: 7px 14px;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border2);
+  border-radius: var(--radius);
+  min-height: 36px;
+}
+.dep-row-ok      { border-left-color: rgba(92,184,92,0.55); }
+.dep-row-missing { border-left-color: rgba(192,57,43,0.6); }
+.dep-row-opt     { opacity: 0.8; }
+
+.dep-col-icon {
+  font-size: 0.85rem;
+  text-align: center;
+  grid-column: 1;
+}
+.dep-row-ok      .dep-col-icon { color: var(--green); }
+.dep-row-missing .dep-col-icon { color: #e07060; }
+.dep-row-opt     .dep-col-icon { color: var(--text3); }
+
+.dep-col-name {
+  font-family: "Share Tech Mono", monospace;
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  grid-column: 2;
+}
+
+.dep-col-req {
+  font-size: 0.75rem;
+  color: var(--text2);
+  background: var(--bg4);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 1px 5px;
+  white-space: nowrap;
+  text-align: center;
+  grid-column: 3;
+  font-family: "Share Tech Mono", monospace;
+}
+.dep-col-req:empty { background: none; border-color: transparent; }
+
+.dep-col-tag {
+  grid-column: 4;
+  font-size: 0.72rem;
+}
+.dep-tag-opt {
+  color: var(--text3);
+  font-style: italic;
+  white-space: nowrap;
+}
+
+.dep-col-status {
+  grid-column: 5;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  text-align: right;
+}
+.dep-status-ok  { color: var(--green); font-weight: 600; }
+.dep-status-dl  { color: #5db5f7; font-family: "Share Tech Mono", monospace; }
+.dep-status-ver { color: var(--text3); font-family: "Share Tech Mono", monospace; }
+
+.dep-col-btn {
+  grid-column: 6;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.dep-dl-btn {
+  padding: 4px 12px;
+  background: var(--accent-dim);
+  color: var(--accent);
+  border-radius: var(--radius);
+  font-size: 0.78rem;
+  font-weight: 600;
+  border: 1px solid rgba(232,160,32,0.3);
+  white-space: nowrap;
+  transition: background 0.15s;
+  cursor: pointer;
+  font-family: inherit;
+}
+.dep-dl-btn:hover { background: rgba(232,160,32,0.3); }
+.dep-dl-btn-active {
+  background: rgba(93,181,247,0.15);
+  color: #5db5f7;
+  border-color: rgba(93,181,247,0.3);
+}
+.dep-dl-btn-na {
+  background: transparent;
+  color: var(--text3);
+  border-color: var(--border);
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.dep-progress-bar {
+  grid-column: 1 / -1;
+  height: 2px;
+  background: var(--bg4);
+  border-radius: 1px;
+  overflow: hidden;
+  margin-top: 4px;
+}
+.dep-progress-fill {
+  height: 100%;
+  background: #5db5f7;
+  border-radius: 1px;
+  transition: width 0.3s ease;
+}
+
+/* Responsive: narrow window collapses to 2-line layout */
+@media (max-width: 540px) {
+  .dep-row {
+    grid-template-columns: 20px 1fr auto;
+    grid-template-rows: auto auto auto;
+  }
+  .dep-col-req   { grid-column: 3; grid-row: 1; }
+  .dep-col-tag   { grid-column: 2; grid-row: 2; }
+  .dep-col-status{ grid-column: 2; grid-row: 2; text-align: left; }
+  .dep-col-btn   { grid-column: 3; grid-row: 2; }
+}
+
+/* ── Delete button ───────────────────────────────────────────────────────── */
+.btn-delete {
+  padding: 4px 8px;
+  background: rgba(192, 57, 43, 0.12);
+  color: #e07060;
+  border-radius: var(--radius);
+  border: 1px solid rgba(192, 57, 43, 0.3);
+  font-size: 13px;
+  line-height: 1;
+  transition: background 0.15s, border-color 0.15s;
+  flex-shrink: 0;
+}
+.btn-delete:hover {
+  background: rgba(192, 57, 43, 0.25);
+  border-color: rgba(192, 57, 43, 0.6);
+}
+
+.installed-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.btn-delete-action {
+  padding: 8px 16px;
+  background: rgba(192, 57, 43, 0.15);
+  color: #e07060;
+  border-radius: var(--radius);
+  border: 1px solid rgba(192, 57, 43, 0.35);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.15s;
+}
+.btn-delete-action:hover { background: rgba(192, 57, 43, 0.3); }
+.btn-delete-all {
+  background: rgba(192, 57, 43, 0.25);
+  border-color: rgba(192, 57, 43, 0.5);
+}
+.btn-delete-all:hover { background: rgba(192, 57, 43, 0.4); }
+
+.delete-deps-warn {
+  background: rgba(192, 57, 43, 0.08);
+  border: 1px solid rgba(192, 57, 43, 0.25);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  margin-bottom: 16px;
+}
+.delete-deps-label {
+  font-size: 0.82rem;
+  color: #e07060;
+  margin-bottom: 8px;
+  font-weight: 500;
+}
+
+/* ── Delete modal redesign ───────────────────────────────────────────────── */
+.del-modal-box {
+  max-width: 500px;
+  padding: 24px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.del-modal-title {
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: #e07060;
+}
+.del-modal-desc {
+  font-size: 0.9rem;
+  color: var(--text2);
+}
+.del-section {
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.del-section-warn {
+  background: rgba(192,57,43,0.07);
+  border-color: rgba(192,57,43,0.25);
+}
+.del-section-label {
+  font-size: 0.78rem;
+  color: var(--text2);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.del-section-label.warn { color: #e07060; }
+.del-dep-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 160px;
+  overflow-y: auto;
+}
+.del-dep-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+}
+.del-dep-name {
+  font-family: "Share Tech Mono", monospace;
+  font-size: 0.85rem;
+  color: var(--text);
+}
+.del-dep-tag {
+  font-size: 0.72rem;
+  color: var(--text3);
+  font-style: italic;
+}
+.del-modal-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+/* Modal link as button for deps */
+.modal-deps-btn {
+  background: none;
+  color: var(--accent);
+  font-size: 13px;
+  padding: 0;
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+}
+.modal-deps-btn:hover { text-decoration: underline; }
+
 /* ── Scrollbar ────────────────────────────────────────────────────────────── */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }

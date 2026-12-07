@@ -142,6 +142,35 @@ const translations = {
     dep_downloading_deps: (n) => `Скачиваем зависимости (${n})...`,
     dep_dep_failed: (name, err) => `Не удалось скачать ${name}: ${err}`,
 
+    // Dependency tree page
+    view_deps: "Зависимости",
+    deps_page_title: "Зависимости:",
+    deps_loading: "Загружаем дерево зависимостей...",
+    deps_none: "У этого мода нет зависимостей",
+    deps_total: (n) => `Всего: ${n}`,
+    deps_missing_count: (n) => `Не установлено: ${n}`,
+    deps_all_ok: "Все установлены",
+    deps_download_missing: (n) => `Скачать недостающие (${n})`,
+    dep_installed: (v) => `✓ Установлен${v ? ` v${v}` : ""}`,
+    dep_latest: (v) => `Доступна v${v}`,
+    back: "Назад",
+
+    // Bulk deps check
+    check_all_deps: "Проверить зависимости",
+    checking_all_deps: "Проверяем зависимости...",
+    bulk_download_missing: (n) => `⬇ Скачать недостающие (${n})`,
+    found_missing: (n) => `Найдено ${n} недостающих зависимостей`,
+
+    // Delete mod
+    delete_mod: "Удалить мод",
+    delete_confirm_title: "Удалить мод?",
+    delete_confirm_desc: (name) => `Вы уверены, что хотите удалить «${name}»?`,
+    delete_has_dependents: (n) => `${n} установленных мода зависят от этого:`,
+    delete_only: "Удалить только этот",
+    delete_with_deps: (n) => `Удалить вместе с ${n} зависимыми`,
+    deleted_toast: (n) => `✓ Удалено модов: ${n}`,
+    delete_failed: (names) => `Не удалось удалить: ${names}`,
+
     // Lang
     lang_ru: "RU",
     lang_en: "EN",
@@ -268,6 +297,35 @@ const translations = {
     dep_cancel: "Cancel",
     dep_downloading_deps: (n) => `Downloading dependencies (${n})...`,
     dep_dep_failed: (name, err) => `Failed to download ${name}: ${err}`,
+
+    // Dependency tree page
+    view_deps: "Dependencies",
+    deps_page_title: "Dependencies:",
+    deps_loading: "Loading dependency tree...",
+    deps_none: "This mod has no dependencies",
+    deps_total: (n) => `Total: ${n}`,
+    deps_missing_count: (n) => `Missing: ${n}`,
+    deps_all_ok: "All installed",
+    deps_download_missing: (n) => `Download missing (${n})`,
+    dep_installed: (v) => `✓ Installed${v ? ` v${v}` : ""}`,
+    dep_latest: (v) => `Latest v${v}`,
+    back: "Back",
+
+    // Bulk deps check
+    check_all_deps: "Check dependencies",
+    checking_all_deps: "Checking dependencies...",
+    bulk_download_missing: (n) => `⬇ Download missing (${n})`,
+    found_missing: (n) => `Found ${n} missing dependencies`,
+
+    // Delete mod
+    delete_mod: "Delete mod",
+    delete_confirm_title: "Delete mod?",
+    delete_confirm_desc: (name) => `Are you sure you want to delete "${name}"?`,
+    delete_has_dependents: (n) => `${n} installed mod(s) depend on this:`,
+    delete_only: "Delete only this",
+    delete_with_deps: (n) => `Delete with ${n} dependent(s)`,
+    deleted_toast: (n) => `✓ Deleted ${n} mod(s)`,
+    delete_failed: (names) => `Failed to delete: ${names}`,
 
     // Mod card install status
     installed_badge_tip: (v) => `Installed v${v}`,
