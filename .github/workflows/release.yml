@@ -41,7 +41,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install
 
-      - name: Build and release
+      - name: Build installer (NSIS + MSI)
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -51,3 +51,16 @@ jobs:
           releaseBody: "See CHANGELOG or commits for changes."
           releaseDraft: true
           prerelease: false
+
+      - name: Build portable (no install required)
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_NSIS_INSTALL_MODE: portable
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "Factorio Mod Manager ${{ github.ref_name }}"
+          releaseBody: ""
+          releaseDraft: true
+          prerelease: false
+          args: --bundles nsis
