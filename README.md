@@ -2,7 +2,7 @@
 
 > A fast, lightweight desktop app to browse, download and manage Factorio mods — without opening a browser.
 
-![Build Check](https://github.com/YOUR_USERNAME/YOUR_REPO/actions/workflows/build-check.yml/badge.svg)
+![Build Check](https://github.com/bit-config/factorio-mod-manager/actions/workflows/build-check.yml/badge.svg)
 
 ---
 
