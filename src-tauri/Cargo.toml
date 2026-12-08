@@ -2,7 +2,7 @@
 name = "factorio-mod-manager"
 version = "1.0.1"
 description = "Factorio Mod Manager"
-authors = []
+authors = ["bit-config"]
 edition = "2021"
 
 [lib]

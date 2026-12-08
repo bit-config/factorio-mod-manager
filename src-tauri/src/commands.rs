@@ -645,7 +645,7 @@ pub async fn set_credentials(app: AppHandle, creds: Credentials) -> Result<(), S
 }
 
 /// Login to factorio.com with username+password and retrieve a service token.
-/// The account is FREE — no game purchase required.
+/// Requires a factorio.com account with a valid game license.
 /// Uses https://auth.factorio.com/api-login (official Factorio Web Auth API).
 #[tauri::command]
 pub async fn factorio_login(
@@ -1277,7 +1277,7 @@ pub async fn check_app_update(app: AppHandle) -> Result<AppUpdateInfo, String> {
     let current_version = app.package_info().version.to_string();
     let client = make_client();
     let resp = client
-        .get("https://api.github.com/repos/bit-config/Factorio-mods/releases/latest")
+        .get("https://api.github.com/repos/bit-config/factorio-mod-manager/releases/latest")
         .header("Accept", "application/vnd.github.v3+json")
         .send()
         .await

@@ -26,14 +26,14 @@ The app downloads mod `.zip` files using two methods depending on your login sta
 
 | Method | Requires | Source |
 |--------|----------|--------|
-| **Official (authenticated)** | Factorio account (free) | `mods.factorio.com` — official Factorio mod portal |
+| **Official (authenticated)** | Factorio account + game license | `mods.factorio.com` — official Factorio mod portal |
 | **Mirror (anonymous)** | Nothing | `mods-storage.re146.dev` — a community mirror by re146 |
 
 **Authenticated download** is always preferred when you are logged in. It downloads directly from the official Factorio servers using your account token.
 
 **Anonymous download** uses the community mirror at `mods-storage.re146.dev`. This mirror is not affiliated with Wube Software. Very new mod versions may not yet be available there — in that case, log in to your Factorio account to download from the official source.
 
-> **Note:** A Factorio account is **free** — you do not need to own the game to create one. Register at [factorio.com](https://factorio.com/signup).
+> **Note:** If you have a factorio.com account and a game license, you can sign in to download mods directly from the official Factorio servers.
 
 ### Download folder
 
@@ -82,14 +82,14 @@ Factorio Mod Manager — это десктопное приложение для
 
 | Способ | Нужно | Источник |
 |--------|-------|----------|
-| **Официальный (с авторизацией)** | Аккаунт Factorio (бесплатный) | `mods.factorio.com` — официальный портал Factorio |
+| **Официальный (с авторизацией)** | Аккаунт Factorio + лицензия игры | `mods.factorio.com` — официальный портал Factorio |
 | **Зеркало (без авторизации)** | Ничего | `mods-storage.re146.dev` — сообщественное зеркало от re146 |
 
 **Авторизованное скачивание** используется приоритетно, если вы вошли в аккаунт. Файлы загружаются напрямую с официальных серверов Factorio по токену вашего аккаунта.
 
 **Анонимное скачивание** использует зеркало `mods-storage.re146.dev`. Это зеркало не является официальным и не связано с Wube Software. Очень свежие версии модов могут там ещё отсутствовать — в таком случае войдите в аккаунт Factorio.
 
-> **Важно:** Аккаунт Factorio **бесплатный** — покупать игру не нужно. Зарегистрироваться можно на [factorio.com](https://factorio.com/signup).
+> **Важно:** Если у вас есть аккаунт на factorio.com и лицензия игры, вы можете войти для прямой загрузки модов с официального сервера.
 
 ### Папка загрузки
 

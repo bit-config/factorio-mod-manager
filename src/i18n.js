@@ -41,7 +41,7 @@ const translations = {
     // Settings — account
     settings_title: "Настройки",
     factorio_account: "Аккаунт Factorio",
-    factorio_hint_free: "Аккаунт на factorio.com бесплатный — покупка игры не нужна. Просто зарегистрируйтесь и войдите.",
+    factorio_hint_free: "Если у вас есть аккаунт на factorio.com и лицензия игры, вы можете войти для прямой загрузки с официального сервера.",
 
     // Login tabs
     login_tab_password: "Войти по паролю",
@@ -254,7 +254,7 @@ const translations = {
 
     settings_title: "Settings",
     factorio_account: "Factorio Account",
-    factorio_hint_free: "A factorio.com account is free — no game purchase needed. Just register and sign in.",
+    factorio_hint_free: "If you have a factorio.com account and a game license, you can sign in to download mods directly from the official server.",
 
     login_tab_password: "Sign in with password",
     login_tab_token:    "Enter token manually",
@@ -265,7 +265,7 @@ const translations = {
     login_password_placeholder: "Your account password",
     login_btn:      "Sign in",
     login_loading:  "Signing in...",
-    login_register: "Create a free account →",
+    login_register: "Create an account →",
     login_ok:   (u) => `✓ Signed in as ${u}`,
     logged_in_as: "Signed in as",
     logout:     "Sign out",
