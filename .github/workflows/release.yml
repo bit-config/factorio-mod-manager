@@ -17,11 +17,7 @@ jobs:
   release:
     permissions:
       contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
 
     steps:
       - uses: actions/checkout@v4
@@ -34,25 +30,21 @@ jobs:
             echo "value=${{ github.event.inputs.version }}" >> $GITHUB_OUTPUT
             echo "tag=v${{ github.event.inputs.version }}" >> $GITHUB_OUTPUT
           else
-            # strip leading "v" to get bare semver
             echo "value=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
             echo "tag=${GITHUB_REF_NAME}" >> $GITHUB_OUTPUT
           fi
 
       - name: Bump version in package.json
         shell: bash
-        run: |
-          sed -i 's/"version": "[^"]*"/"version": "${{ steps.ver.outputs.value }}"/' package.json
+        run: sed -i 's/"version": "[^"]*"/"version": "${{ steps.ver.outputs.value }}"/' package.json
 
       - name: Bump version in tauri.conf.json
         shell: bash
-        run: |
-          sed -i 's/"version": "[^"]*"/"version": "${{ steps.ver.outputs.value }}"/' src-tauri/tauri.conf.json
+        run: sed -i 's/"version": "[^"]*"/"version": "${{ steps.ver.outputs.value }}"/' src-tauri/tauri.conf.json
 
       - name: Bump version in Cargo.toml
         shell: bash
-        run: |
-          sed -i '0,/^version = "[^"]*"/s//version = "${{ steps.ver.outputs.value }}"/' src-tauri/Cargo.toml
+        run: sed -i '0,/^version = "[^"]*"/s//version = "${{ steps.ver.outputs.value }}"/' src-tauri/Cargo.toml
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -76,7 +68,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install
 
-      - name: Build installer (NSIS + MSI)
+      - name: Build & publish release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -84,18 +76,6 @@ jobs:
           tagName: ${{ steps.ver.outputs.tag }}
           releaseName: "Factorio Mod Manager ${{ steps.ver.outputs.tag }}"
           releaseBody: "See commits for changes."
-          releaseDraft: true
+          releaseDraft: false
           prerelease: false
-
-      - name: Build portable (no install required)
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_NSIS_INSTALL_MODE: portable
-        with:
-          tagName: ${{ steps.ver.outputs.tag }}
-          releaseName: "Factorio Mod Manager ${{ steps.ver.outputs.tag }}"
-          releaseBody: ""
-          releaseDraft: true
-          prerelease: false
-          args: --bundles nsis
+          args: --bundles nsis,msi
