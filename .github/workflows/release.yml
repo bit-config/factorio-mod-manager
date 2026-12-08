@@ -5,6 +5,10 @@ on:
     tags:
       - "v*.*.*"
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 1.2.3)"
+        required: true
 
 jobs:
   release:
@@ -18,6 +22,34 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: ver
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "value=${{ github.event.inputs.version }}" >> $GITHUB_OUTPUT
+            echo "tag=v${{ github.event.inputs.version }}" >> $GITHUB_OUTPUT
+          else
+            # strip leading "v" to get bare semver
+            echo "value=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
+            echo "tag=${GITHUB_REF_NAME}" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Bump version in package.json
+        shell: bash
+        run: |
+          sed -i 's/"version": "[^"]*"/"version": "${{ steps.ver.outputs.value }}"/' package.json
+
+      - name: Bump version in tauri.conf.json
+        shell: bash
+        run: |
+          sed -i 's/"version": "[^"]*"/"version": "${{ steps.ver.outputs.value }}"/' src-tauri/tauri.conf.json
+
+      - name: Bump version in Cargo.toml
+        shell: bash
+        run: |
+          sed -i '0,/^version = "[^"]*"/s//version = "${{ steps.ver.outputs.value }}"/' src-tauri/Cargo.toml
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -46,9 +78,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "Factorio Mod Manager ${{ github.ref_name }}"
-          releaseBody: "See CHANGELOG or commits for changes."
+          tagName: ${{ steps.ver.outputs.tag }}
+          releaseName: "Factorio Mod Manager ${{ steps.ver.outputs.tag }}"
+          releaseBody: "See commits for changes."
           releaseDraft: true
           prerelease: false
 
@@ -58,8 +90,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_NSIS_INSTALL_MODE: portable
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "Factorio Mod Manager ${{ github.ref_name }}"
+          tagName: ${{ steps.ver.outputs.tag }}
+          releaseName: "Factorio Mod Manager ${{ steps.ver.outputs.tag }}"
           releaseBody: ""
           releaseDraft: true
           prerelease: false
