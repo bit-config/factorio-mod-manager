@@ -52,6 +52,13 @@ const state = {
   depsView: null,       // { modName, modTitle, tree: DepTreeEntry[], loading, error }
   // Bulk deps check result
   missingDepsSummary: null,  // null | { count, deps: [{name,url,file,sha1,version}] }
+  // App update
+  updateInfo: null,     // null | AppUpdateInfo
+  // Mod profile
+  profileImportText: "",
+  profileDiff: null,    // null | { to_download, to_update, up_to_date }
+  profileDiffError: null,
+  profileDiffLoading: false,
 };
 
 const ASSETS_BASE = "https://assets-mod.factorio.com";
@@ -73,6 +80,9 @@ async function init() {
     if (version) state.downloading[`${mod_name}::${version}`] = { percent, status };
     updateDownloadUI(mod_name);
   });
+
+  // Check for app updates silently in background
+  checkAppUpdate();
 }
 
 async function loadSettings() {
@@ -129,6 +139,11 @@ function handleInput(e) {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(fetchMods, 400);
   }
+  if (e.target.id === "profile-import-input") {
+    state.profileImportText = e.target.value;
+    state.profileDiff = null;
+    state.profileDiffError = null;
+  }
 }
 
 function handleChange(e) {
@@ -173,6 +188,14 @@ function handleClick(e) {
     case "check-all-deps":   checkAllInstalledDeps(); break;
     case "bulk-download-all-deps": bulkDownloadAllMissingDeps(); break;
     case "delete-mod":       e.stopPropagation(); deleteMod(el.dataset.name, el.dataset.file, el.dataset.title); break;
+    // Update
+    case "update-dismiss":   state.updateInfo = null; renderApp(); break;
+    case "update-open":      shellOpen(val).catch(console.error); break;
+    // Profile
+    case "profile-copy":     copyProfileJson(); break;
+    case "profile-analyze":  analyzeProfile(); break;
+    case "profile-clear":    clearProfileImport(); break;
+    case "profile-download-all": profileDownloadAll(); break;
   }
 }
 
@@ -202,9 +225,15 @@ function renderApp() {
         <nav class="topbar-nav">
           <button class="nav-btn ${state.view === "browse" ? "active" : ""}" data-action="nav" data-val="browse">${t("nav_mods")}</button>
           <button class="nav-btn ${state.view === "installed" || state.view === "deps" ? "active" : ""}" data-action="nav" data-val="installed">${t("nav_installed")}</button>
+          <button class="nav-btn ${state.view === "profile" ? "active" : ""}" data-action="nav" data-val="profile">${t("nav_profile")}</button>
           <button class="nav-btn ${state.view === "settings" ? "active" : ""}" data-action="nav" data-val="settings">${t("nav_settings")}</button>
         </nav>
         <div class="topbar-right">
+          ${state.updateInfo?.has_update ? `
+            <button class="update-badge" data-action="update-open" data-val="${escapeAttr(state.updateInfo.release_url)}"
+              title="${escapeHtml(t("update_available_desc", state.updateInfo.latest_version))}">
+              ↑ v${escapeHtml(state.updateInfo.latest_version)}
+            </button>` : ""}
           <div class="lang-switcher">
             ${getAvailableLangs().map(l => `
               <button class="lang-btn ${getLang() === l.code ? "active" : ""}"
@@ -217,10 +246,12 @@ function renderApp() {
           </span>
         </div>
       </header>
+      ${state.updateInfo?.has_update ? renderUpdateBanner() : ""}
       <main class="main-content" id="main-content">
         ${state.view === "browse" ? renderBrowseView()
           : state.view === "installed" ? renderInstalledView()
           : state.view === "deps" ? renderDepsView()
+          : state.view === "profile" ? renderProfileView()
           : renderSettingsView()}
       </main>
     </div>
@@ -228,6 +259,24 @@ function renderApp() {
       <div class="modal-box" id="modal-box"></div>
     </div>
   `;
+}
+
+function renderUpdateBanner() {
+  const info = state.updateInfo;
+  return `
+    <div class="update-banner">
+      <span class="update-banner-icon">↑</span>
+      <span class="update-banner-text">
+        ${escapeHtml(t("update_available_desc", info.latest_version))}
+        <span class="update-banner-current">(${escapeHtml(t("update_current", info.current_version))})</span>
+      </span>
+      <div class="update-banner-actions">
+        <button class="btn-primary btn-sm" data-action="update-open" data-val="${escapeAttr(info.release_url)}">
+          ${t("update_download_btn")}
+        </button>
+        <button class="btn-secondary btn-sm" data-action="update-dismiss">${t("update_skip_btn")}</button>
+      </div>
+    </div>`;
 }
 
 function renderBrowseView() {
@@ -655,6 +704,235 @@ function closeDepsView() {
   state.view = "installed";
   state.depsView = null;
   renderApp();
+}
+
+// ── App Update ─────────────────────────────────────────────────────────────
+async function checkAppUpdate() {
+  try {
+    const info = await invoke("check_app_update");
+    if (info.has_update) {
+      state.updateInfo = info;
+      renderApp();
+    }
+  } catch (e) {
+    console.warn("Update check failed:", e);
+  }
+}
+
+// ── Profile View ───────────────────────────────────────────────────────────
+function renderProfileView() {
+  const mods = state.installedMods;
+
+  // Build the exportable JSON
+  const profileJson = JSON.stringify(
+    mods.map(m => ({
+      name: m.name,
+      version: m.version,
+      title: m.title || m.name,
+      author: m.author || null,
+      factorio_version: m.factorio_version || null,
+    })),
+    null, 2
+  );
+
+  const diff = state.profileDiff;
+  const hasActions = diff && (diff.to_download.length > 0 || diff.to_update.length > 0);
+  const totalActions = diff ? diff.to_download.length + diff.to_update.length : 0;
+
+  return `
+    <div class="profile-view">
+      <div class="profile-columns">
+
+        <!-- Export column -->
+        <div class="profile-card">
+          <div class="profile-card-header">
+            <h2>${t("profile_title")}</h2>
+            ${mods.length ? `<span class="installed-count">${t("profile_mods_count", mods.length)}</span>` : ""}
+          </div>
+          <p class="profile-hint">${t("profile_desc")}</p>
+          ${!mods.length ? `
+            <div class="empty-state">
+              <div class="empty-icon">📋</div>
+              <p>${t("profile_empty")}</p>
+              <small>${t("profile_empty_hint")}</small>
+            </div>` : `
+            <div class="profile-json-wrap">
+              <textarea class="profile-json-box" readonly spellcheck="false">${escapeHtml(profileJson)}</textarea>
+            </div>
+            <div class="btn-row">
+              <button class="btn-primary" data-action="profile-copy" id="btn-profile-copy">
+                ${t("profile_copy")}
+              </button>
+            </div>`}
+        </div>
+
+        <!-- Import column -->
+        <div class="profile-card">
+          <div class="profile-card-header">
+            <h2>${t("profile_import_title")}</h2>
+          </div>
+          <div class="profile-import-wrap">
+            <textarea
+              id="profile-import-input"
+              class="profile-import-box"
+              placeholder="${t("profile_import_placeholder")}"
+              spellcheck="false"
+            >${escapeHtml(state.profileImportText)}</textarea>
+          </div>
+          <div class="btn-row">
+            <button class="btn-primary" data-action="profile-analyze" ${state.profileDiffLoading ? "disabled" : ""}>
+              ${state.profileDiffLoading ? "..." : t("profile_import_btn")}
+            </button>
+            ${state.profileImportText ? `<button class="btn-secondary" data-action="profile-clear">${t("profile_import_clear")}</button>` : ""}
+          </div>
+
+          ${state.profileDiffError ? `
+            <div class="profile-diff-error">${escapeHtml(state.profileDiffError)}</div>` : ""}
+
+          ${diff ? renderProfileDiff(diff) : ""}
+        </div>
+      </div>
+    </div>`;
+}
+
+function renderProfileDiff(diff) {
+  const totalActions = diff.to_download.length + diff.to_update.length;
+
+  if (totalActions === 0) {
+    return `<div class="profile-diff-ok">✓ ${t("profile_diff_empty")}</div>`;
+  }
+
+  return `
+    <div class="profile-diff">
+      ${diff.to_download.length ? `
+        <div class="profile-diff-section">
+          <div class="profile-diff-label missing">${t("profile_diff_to_download", diff.to_download.length)}</div>
+          ${diff.to_download.map(item => `
+            <div class="profile-diff-row">
+              <span class="profile-diff-icon missing">✗</span>
+              <span class="profile-diff-name">${escapeHtml(item.title || item.name)}</span>
+              <span class="profile-diff-id">${escapeHtml(item.name)}</span>
+              <span class="profile-diff-ver">v${escapeHtml(item.target_version)}</span>
+            </div>`).join("")}
+        </div>` : ""}
+
+      ${diff.to_update.length ? `
+        <div class="profile-diff-section">
+          <div class="profile-diff-label update">${t("profile_diff_to_update", diff.to_update.length)}</div>
+          ${diff.to_update.map(item => `
+            <div class="profile-diff-row">
+              <span class="profile-diff-icon update">↑</span>
+              <span class="profile-diff-name">${escapeHtml(item.title || item.name)}</span>
+              <span class="profile-diff-id">${escapeHtml(item.name)}</span>
+              <span class="profile-diff-ver">${escapeHtml(t("profile_ver_arrow", item.installed_version || "?", item.target_version))}</span>
+            </div>`).join("")}
+        </div>` : ""}
+
+      ${diff.up_to_date.length ? `
+        <div class="profile-diff-uptodate">
+          ${t("profile_diff_up_to_date", diff.up_to_date.length)}
+        </div>` : ""}
+
+      <div class="btn-row" style="margin-top:12px">
+        <button class="btn-primary" data-action="profile-download-all">
+          ${t("profile_download_all", totalActions)}
+        </button>
+      </div>
+    </div>`;
+}
+
+async function copyProfileJson() {
+  const mods = state.installedMods;
+  const profileJson = JSON.stringify(
+    mods.map(m => ({
+      name: m.name,
+      version: m.version,
+      title: m.title || m.name,
+      author: m.author || null,
+      factorio_version: m.factorio_version || null,
+    })),
+    null, 2
+  );
+  try {
+    await navigator.clipboard.writeText(profileJson);
+    const btn = document.getElementById("btn-profile-copy");
+    if (btn) {
+      btn.textContent = t("profile_copied");
+      setTimeout(() => { btn.textContent = t("profile_copy"); }, 2000);
+    }
+  } catch (e) {
+    alert(t("err_generic", e));
+  }
+}
+
+async function analyzeProfile() {
+  const text = state.profileImportText.trim();
+  if (!text) return;
+  state.profileDiff = null;
+  state.profileDiffError = null;
+  state.profileDiffLoading = true;
+  renderApp();
+
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+    if (!Array.isArray(parsed)) throw new Error("not an array");
+  } catch (e) {
+    state.profileDiffError = t("profile_import_error");
+    state.profileDiffLoading = false;
+    renderApp();
+    return;
+  }
+
+  try {
+    const diff = await invoke("import_mod_profile", { profile: parsed });
+    state.profileDiff = diff;
+  } catch (e) {
+    state.profileDiffError = t("err_generic", String(e));
+  }
+  state.profileDiffLoading = false;
+  renderApp();
+}
+
+function clearProfileImport() {
+  state.profileImportText = "";
+  state.profileDiff = null;
+  state.profileDiffError = null;
+  renderApp();
+}
+
+async function profileDownloadAll() {
+  const diff = state.profileDiff;
+  if (!diff) return;
+  const all = [...diff.to_download, ...diff.to_update];
+  if (!all.length) return;
+
+  showToast(t("dep_downloading_deps", all.length));
+
+  for (const item of all) {
+    try {
+      const mod = await invoke("get_mod_details", { name: item.name });
+      // Find the specific target version if available, otherwise use latest
+      const releases = mod.releases || (mod.latest_release ? [mod.latest_release] : []);
+      const rel = releases.find(r => r.version === item.target_version)
+        || mod.latest_release
+        || releases[releases.length - 1];
+      if (!rel) { showToast(t("dep_dep_failed", item.name, "no releases")); continue; }
+      await startDownload(item.name, rel.download_url, rel.file_name, rel.sha1, rel.version);
+    } catch (e) {
+      showToast(t("dep_dep_failed", item.name, String(e)));
+    }
+  }
+
+  // Refresh and re-analyze
+  const list = await invoke("scan_installed_mods").catch(() => state.installedMods);
+  state.installedMods = list;
+  if (state.profileImportText) {
+    await analyzeProfile();
+  } else {
+    state.profileDiff = null;
+    renderApp();
+  }
 }
 
 async function downloadMissingFromTree() {
@@ -1108,6 +1386,7 @@ function switchView(view) {
   renderApp();
   if (view === "browse") fetchMods();
   if (view === "installed") loadInstalledMods();
+  if (view === "profile") loadInstalledMods();
 }
 
 function changeLang(lang) {

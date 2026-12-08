@@ -1261,3 +1261,126 @@ pub async fn get_highlighted_mods(app: AppHandle) -> Result<SearchResult, String
     })?;
     Ok(SearchResult { pagination: list_resp.pagination, results: list_resp.results })
 }
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AppUpdateInfo {
+    pub current_version: String,
+    pub latest_version: String,
+    pub has_update: bool,
+    pub release_url: String,
+    pub release_name: String,
+    pub body: Option<String>,
+}
+
+#[tauri::command]
+pub async fn check_app_update(app: AppHandle) -> Result<AppUpdateInfo, String> {
+    let current_version = app.package_info().version.to_string();
+    let client = make_client();
+    let resp = client
+        .get("https://api.github.com/repos/bit-config/Factorio-mods/releases/latest")
+        .header("Accept", "application/vnd.github.v3+json")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+
+    let tag = json["tag_name"].as_str().unwrap_or("").trim_start_matches('v').to_string();
+    let release_url = json["html_url"].as_str().unwrap_or("").to_string();
+    let release_name = json["name"].as_str().unwrap_or(&tag).to_string();
+    let body = json["body"].as_str().map(str::to_string);
+
+    let has_update = compare_versions(&tag, &current_version);
+
+    Ok(AppUpdateInfo {
+        current_version,
+        latest_version: tag,
+        has_update,
+        release_url,
+        release_name,
+        body,
+    })
+}
+
+fn compare_versions(latest: &str, current: &str) -> bool {
+    let parse = |v: &str| -> Vec<u64> {
+        v.split('.').filter_map(|s| s.parse().ok()).collect()
+    };
+    let l = parse(latest);
+    let c = parse(current);
+    for i in 0..l.len().max(c.len()) {
+        let lv = l.get(i).copied().unwrap_or(0);
+        let cv = c.get(i).copied().unwrap_or(0);
+        if lv > cv { return true; }
+        if lv < cv { return false; }
+    }
+    false
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ModProfileEntry {
+    pub name: String,
+    pub version: String,
+    pub title: Option<String>,
+    pub author: Option<String>,
+    pub factorio_version: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ModProfileDiff {
+    pub to_download: Vec<ModProfileDownloadItem>,
+    pub to_update: Vec<ModProfileDownloadItem>,
+    pub up_to_date: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ModProfileDownloadItem {
+    pub name: String,
+    pub target_version: String,
+    pub installed_version: Option<String>,
+    pub title: Option<String>,
+}
+
+#[tauri::command]
+pub async fn import_mod_profile(
+    app: AppHandle,
+    profile: Vec<ModProfileEntry>,
+) -> Result<ModProfileDiff, String> {
+    let installed = scan_installed_mods(app).await?;
+    let installed_map: std::collections::HashMap<String, String> =
+        installed.iter().map(|m| (m.name.clone(), m.version.clone())).collect();
+
+    let mut to_download = vec![];
+    let mut to_update = vec![];
+    let mut up_to_date = vec![];
+
+    for entry in &profile {
+        if BUILTIN_CONTENT.contains(&entry.name.as_str()) {
+            continue;
+        }
+        match installed_map.get(&entry.name) {
+            None => {
+                to_download.push(ModProfileDownloadItem {
+                    name: entry.name.clone(),
+                    target_version: entry.version.clone(),
+                    installed_version: None,
+                    title: entry.title.clone(),
+                });
+            }
+            Some(installed_ver) => {
+                if compare_versions(&entry.version, installed_ver) {
+                    to_update.push(ModProfileDownloadItem {
+                        name: entry.name.clone(),
+                        target_version: entry.version.clone(),
+                        installed_version: Some(installed_ver.clone()),
+                        title: entry.title.clone(),
+                    });
+                } else {
+                    up_to_date.push(entry.name.clone());
+                }
+            }
+        }
+    }
+
+    Ok(ModProfileDiff { to_download, to_update, up_to_date })
+}
