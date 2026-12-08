@@ -1,7 +1,6 @@
 # Factorio Mod Manager
 
 > A fast, lightweight desktop app to browse, download and manage Factorio mods — without opening a browser.
->
 > Быстрое и лёгкое приложение для просмотра, загрузки и управления модами Factorio — без браузера.
 
 ![Build Check](https://github.com/bit-config/factorio-mod-manager/actions/workflows/build-check.yml/badge.svg)
