@@ -45,6 +45,9 @@ const state = {
   tags: [],
   versions: [],
   translationCache: {},
+  modDescTranslated: false,   // is current modal description translated
+  modDescTranslating: false,  // translation in progress
+  galleryIndex: 0,
   installedMods: [],
   installedLoading: false,
   installedError: null,
@@ -168,6 +171,10 @@ function handleClick(e) {
     case "download-release": downloadRelease(el.dataset.name, el.dataset.url, el.dataset.file, el.dataset.sha1, el.dataset.version); break;
     case "close-modal":      closeModal(); break;
     case "modal-backdrop":   if (e.target === el) closeModal(); break;
+    case "translate-mod-desc": translateCurrentModDesc(); break;
+    case "gallery-prev":     galleryNav(-1); break;
+    case "gallery-next":     galleryNav(1); break;
+    case "gallery-thumb":    galleryGoTo(parseInt(val)); break;
     case "set-login-tab":    state.loginTab = val; renderApp(); break;
     case "login-factorio":   loginFactorio(); break;
     case "logout-factorio":  logoutFactorio(); break;
@@ -1283,18 +1290,14 @@ async function openModDetail(name) {
   const modal = document.getElementById("mod-modal");
   const box = document.getElementById("modal-box");
   modal.classList.remove("hidden");
+  state.modDescTranslated = false;
+  state.modDescTranslating = false;
+  state.galleryIndex = 0;
   box.innerHTML = `<div class="modal-loading"><div class="spinner"></div></div>`;
   try {
     const mod = await invoke("get_mod_details", { name });
     state.selectedMod = mod;
     box.innerHTML = renderModModal(mod);
-    translateModDetail(mod).then(translated => {
-      state.selectedMod = translated;
-      const currentBox = document.getElementById("modal-box");
-      if (currentBox && !document.getElementById("mod-modal").classList.contains("hidden")) {
-        currentBox.innerHTML = renderModModal(translated);
-      }
-    });
   } catch (e) {
     box.innerHTML = `<div class="modal-error"><p>${t("err_generic", String(e))}</p>
       <button class="btn-secondary" data-action="close-modal">✕</button></div>`;
@@ -1302,25 +1305,70 @@ async function openModDetail(name) {
 }
 
 function renderModModal(mod) {
-  const rawThumb = mod.thumbnail || mod.images?.[0]?.thumbnail || null;
-  const thumb = rawThumb
-    ? (rawThumb.startsWith("http") ? rawThumb : `${ASSETS_BASE}${rawThumb}`)
-    : null;
   const releases = mod.releases || (mod.latest_release ? [mod.latest_release] : []);
+  const latestRel = mod.latest_release || (releases.length ? releases[releases.length - 1] : null);
   const dl = state.downloading[mod.name];
+  const isDownloadingLatest = dl?.status === "downloading";
+  const isDoneLatest = dl?.status === "done";
+
+  // ── Gallery images ────────────────────────────────────────────────────────
+  const galleryImages = [];
+  if (mod.images?.length) {
+    for (const img of mod.images) {
+      const src = img.url || img.id;
+      if (src) {
+        const full = src.startsWith("http") ? src : `${ASSETS_BASE}${src}`;
+        const thumb = img.thumbnail
+          ? (img.thumbnail.startsWith("http") ? img.thumbnail : `${ASSETS_BASE}${img.thumbnail}`)
+          : full;
+        galleryImages.push({ full, thumb });
+      }
+    }
+  }
+  // Fallback thumbnail if no gallery
+  if (!galleryImages.length) {
+    const rawThumb = mod.thumbnail || null;
+    if (rawThumb) {
+      const url = rawThumb.startsWith("http") ? rawThumb : `${ASSETS_BASE}${rawThumb}`;
+      galleryImages.push({ full: url, thumb: url });
+    }
+  }
+  const gi = Math.max(0, Math.min(state.galleryIndex || 0, galleryImages.length - 1));
+
+  // ── Info table values ─────────────────────────────────────────────────────
+  const createdAgo = mod.created_at ? timeAgo(mod.created_at) : (releases.length ? timeAgo(releases[0].released_at) : null);
+  const latestAgo = latestRel ? timeAgo(latestRel.released_at) : null;
+  const latestVer = latestRel?.version || null;
+  const factorioVerRange = (() => {
+    if (!releases.length) return null;
+    const versions = releases.map(r => r.info_json?.factorio_version).filter(Boolean);
+    if (!versions.length) return null;
+    const first = versions[0];
+    const last = versions[versions.length - 1];
+    return first === last ? first : `${first} - ${last}`;
+  })();
+  const downloadsStr = mod.downloads_count ? `${formatNumber(mod.downloads_count)} ${t("modal_users")}` : null;
+
+  // ── Description with translate button ─────────────────────────────────────
+  const descHtml = mod.description ? formatDescriptionMd(mod.description) : "";
+  const otherLang = getLang() === "ru" ? "EN" : "RU";
+  const translateBtnLabel = state.modDescTranslating
+    ? "..."
+    : state.modDescTranslated
+      ? (getLang() === "ru" ? "EN ↺" : "RU ↺")
+      : (getLang() === "ru" ? "RU" : "RU");
 
   return `
     <div class="modal-content">
       <button class="modal-close" data-action="close-modal">×</button>
-      <div class="modal-header">
-        ${thumb
-          ? `<img class="modal-thumb" src="${thumb}" alt="" onerror="this.style.display='none'"/>`
-          : `<div class="modal-thumb-fallback">⚙</div>`}
+
+      <!-- Title + quick download -->
+      <div class="modal-toprow">
         <div class="modal-title-block">
           <h2>${escapeHtml(mod.title)}</h2>
           <div class="modal-meta">
             <span>by <strong>${escapeHtml(mod.owner)}</strong></span>
-            ${mod.downloads_count ? `<span>↓ ${formatNumber(mod.downloads_count)}</span>` : ""}
+            ${mod.downloads_count ? `<span class="modal-dl-count">↓ ${formatNumber(mod.downloads_count)}</span>` : ""}
             ${mod.category ? `<span class="modal-cat">${escapeHtml(mod.category)}</span>` : ""}
           </div>
           ${mod.tags?.length ? `<div class="modal-tags">${mod.tags.map(t2 => {
@@ -1328,20 +1376,108 @@ function renderModModal(mod) {
             return `<span class="tag">${escapeHtml(label)}</span>`;
           }).join("")}</div>` : ""}
         </div>
+        ${latestRel ? `
+          <div class="modal-quick-dl">
+            <button class="btn-download-latest ${isDoneLatest?"done":""} ${isDownloadingLatest?"downloading":""}"
+              data-action="quick-download" data-val="${escapeAttr(mod.name)}">
+              ${isDownloadingLatest
+                ? `↓ ${Math.round(dl.percent)}%`
+                : isDoneLatest
+                  ? `✓ ${t("downloaded")}`
+                  : `↓ ${t("download")} v${escapeHtml(latestRel.version)}`}
+            </button>
+            <div class="modal-latest-label">${t("modal_latest_label")}</div>
+          </div>` : ""}
       </div>
-      ${mod.summary ? `<p class="modal-summary">${escapeHtml(mod.summary)}</p>` : ""}
-      ${mod.description ? `<div class="modal-description"><p>${formatDescription(mod.description)}</p></div>` : ""}
+
+      <!-- Info table -->
+      <div class="mod-info-table">
+        <div class="mod-info-row">
+          <span class="mod-info-key">${t("modal_owner")}</span>
+          <span class="mod-info-val mod-info-link">${escapeHtml(mod.owner)}</span>
+          ${createdAgo !== null ? `<span class="mod-info-key">${t("modal_created")}</span>
+          <span class="mod-info-val">${createdAgo}</span>` : "<span></span><span></span>"}
+        </div>
+        <div class="mod-info-row">
+          <span class="mod-info-key">${t("modal_source")}</span>
+          <span class="mod-info-val">${mod.source_url
+            ? `<a href="#" data-action="open-external" data-val="${escapeAttr(mod.source_url)}">${escapeHtml(mod.source_url)}</a>`
+            : "N/A"}</span>
+          ${latestVer !== null ? `<span class="mod-info-key">${t("modal_latest_version")}</span>
+          <span class="mod-info-val">${escapeHtml(latestVer)}${latestAgo ? ` <span class="mod-info-ago">(${latestAgo})</span>` : ""}</span>` : "<span></span><span></span>"}
+        </div>
+        <div class="mod-info-row">
+          <span class="mod-info-key">${t("modal_homepage")}</span>
+          <span class="mod-info-val">${mod.homepage
+            ? `<a href="#" data-action="open-external" data-val="${escapeAttr(mod.homepage)}">${escapeHtml(mod.homepage)}</a>`
+            : "N/A"}</span>
+          ${factorioVerRange !== null ? `<span class="mod-info-key">${t("modal_factorio_version")}</span>
+          <span class="mod-info-val">${escapeHtml(factorioVerRange)}</span>` : "<span></span><span></span>"}
+        </div>
+        <div class="mod-info-row">
+          <span class="mod-info-key">${t("modal_license")}</span>
+          <span class="mod-info-val">${mod.license?.name || mod.license?.id
+            ? (mod.license.url
+                ? `<a href="#" data-action="open-external" data-val="${escapeAttr(mod.license.url)}">${escapeHtml(mod.license.name || mod.license.id)}</a>`
+                : escapeHtml(mod.license.name || mod.license.id))
+            : "N/A"}</span>
+          ${downloadsStr !== null ? `<span class="mod-info-key">${t("modal_downloaded_by")}</span>
+          <span class="mod-info-val">${downloadsStr}</span>` : "<span></span><span></span>"}
+        </div>
+      </div>
+
+      <!-- Gallery -->
+      ${galleryImages.length > 0 ? `
+        <div class="mod-gallery">
+          <div class="gallery-main">
+            <img class="gallery-main-img" src="${galleryImages[gi].full}" alt=""
+              onerror="this.src=''; this.style.display='none'"/>
+            ${galleryImages.length > 1 ? `
+              <button class="gallery-nav gallery-prev" data-action="gallery-prev">‹</button>
+              <button class="gallery-nav gallery-next" data-action="gallery-next">›</button>
+            ` : ""}
+          </div>
+          ${galleryImages.length > 1 ? `
+            <div class="gallery-thumbs">
+              ${galleryImages.map((img, i) => `
+                <img class="gallery-thumb-item ${i === gi ? "active" : ""}"
+                  src="${img.thumb}" alt=""
+                  data-action="gallery-thumb" data-val="${i}"
+                  onerror="this.style.display='none'"/>
+              `).join("")}
+            </div>
+          ` : ""}
+        </div>` : ""}
+
+      <!-- Links row -->
       <div class="modal-links">
-        ${mod.homepage ? `<a class="modal-link" data-action="open-external" data-val="${escapeAttr(mod.homepage)}">${t("website")}</a>` : ""}
-        ${mod.source_url ? `<a class="modal-link" data-action="open-external" data-val="${escapeAttr(mod.source_url)}">${t("source_code")}</a>` : ""}
         <a class="modal-link" data-action="open-external" data-val="https://mods.factorio.com/mod/${escapeAttr(mod.name)}">${t("mod_page")}</a>
+        ${mod.source_url ? `<a class="modal-link" data-action="open-external" data-val="${escapeAttr(mod.source_url)}">${t("source_code")}</a>` : ""}
+        ${mod.homepage ? `<a class="modal-link" data-action="open-external" data-val="${escapeAttr(mod.homepage)}">${t("website")}</a>` : ""}
         <button class="modal-link modal-deps-btn" data-action="open-deps" data-val="${escapeAttr(mod.name)}" data-title="${escapeAttr(mod.title)}">⚙ ${t("view_deps")}</button>
       </div>
+
+      <!-- Description -->
+      ${descHtml ? `
+        <div class="modal-desc-section">
+          <div class="modal-desc-header">
+            <span class="modal-desc-title">${t("modal_description_title")}</span>
+            <button class="btn-translate-desc ${state.modDescTranslating ? "translating" : ""}"
+              data-action="translate-mod-desc"
+              ${state.modDescTranslating ? "disabled" : ""}>
+              ${state.modDescTranslated
+                ? `↺ ${t("modal_translate_original")}`
+                : `🌐 ${t("modal_translate_to", getLang() === "ru" ? "RU" : "EN")}`}
+            </button>
+          </div>
+          <div class="modal-description" id="modal-desc-content">${descHtml}</div>
+        </div>` : ""}
+
+      <!-- Versions -->
       <div class="modal-releases">
         <h3>${t("versions_title")}</h3>
         ${!releases.length ? `<p class="no-releases">${t("no_releases")}</p>` :
           releases.slice().reverse().map(rel => {
-            // Use per-version key so only the clicked button animates
             const vKey = `${mod.name}::${rel.version}`;
             const rdl = state.downloading[vKey];
             const isDownloading = rdl?.status === "downloading";
@@ -1378,6 +1514,64 @@ function renderModModal(mod) {
 function closeModal() {
   document.getElementById("mod-modal").classList.add("hidden");
   state.selectedMod = null;
+  state.modDescTranslated = false;
+  state.modDescTranslating = false;
+  state.galleryIndex = 0;
+}
+
+function galleryNav(dir) {
+  const mod = state.selectedMod;
+  if (!mod) return;
+  const images = mod.images || [];
+  const count = images.length || (mod.thumbnail ? 1 : 0);
+  if (count <= 1) return;
+  state.galleryIndex = ((state.galleryIndex || 0) + dir + count) % count;
+  const box = document.getElementById("modal-box");
+  if (box) box.innerHTML = renderModModal(mod);
+}
+
+function galleryGoTo(idx) {
+  const mod = state.selectedMod;
+  if (!mod) return;
+  state.galleryIndex = idx;
+  const box = document.getElementById("modal-box");
+  if (box) box.innerHTML = renderModModal(mod);
+}
+
+async function translateCurrentModDesc() {
+  const mod = state.selectedMod;
+  if (!mod || state.modDescTranslating) return;
+
+  // Toggle: if already translated → revert to original
+  if (state.modDescTranslated) {
+    state.modDescTranslated = false;
+    state.selectedMod = { ...mod, _origDescription: undefined, description: mod._origDescription || mod.description };
+    const box = document.getElementById("modal-box");
+    if (box) box.innerHTML = renderModModal(state.selectedMod);
+    return;
+  }
+
+  // Translate to the other language
+  const targetLang = getLang() === "ru" ? "en" : "ru";
+  state.modDescTranslating = true;
+  const box = document.getElementById("modal-box");
+  if (box) box.innerHTML = renderModModal(mod);
+
+  try {
+    const texts = [mod.description || ""].filter(Boolean);
+    if (!texts.length) { state.modDescTranslating = false; return; }
+    const translated = await invoke("translate_texts", { texts, targetLang });
+    state.selectedMod = {
+      ...mod,
+      _origDescription: mod._origDescription || mod.description,
+      description: translated[0] || mod.description,
+    };
+    state.modDescTranslated = true;
+  } catch (e) {
+    console.warn("Translate failed:", e);
+  }
+  state.modDescTranslating = false;
+  if (box) box.innerHTML = renderModModal(state.selectedMod);
 }
 
 // ── Actions ────────────────────────────────────────────────────────────────
@@ -1874,6 +2068,110 @@ function formatDate(iso) {
     {year:"numeric",month:"short",day:"numeric"}); }
   catch { return iso?.slice(0,10) || ""; }
 }
+
+function timeAgo(iso) {
+  if (!iso) return null;
+  try {
+    const diff = Date.now() - new Date(iso).getTime();
+    const isRu = getLang() === "ru";
+    const mins = Math.floor(diff / 60000);
+    const hours = Math.floor(diff / 3600000);
+    const days = Math.floor(diff / 86400000);
+    const months = Math.floor(days / 30);
+    const years = Math.floor(days / 365);
+    if (isRu) {
+      if (years >= 1) return `${years} ${years === 1 ? "год" : years < 5 ? "года" : "лет"} назад`;
+      if (months >= 1) return `${months} ${months === 1 ? "месяц" : months < 5 ? "месяца" : "месяцев"} назад`;
+      if (days >= 1) return `${days} ${days === 1 ? "день" : days < 5 ? "дня" : "дней"} назад`;
+      if (hours >= 1) return `${hours} ч. назад`;
+      return `${mins} мин. назад`;
+    } else {
+      if (years >= 1) return `${years} year${years > 1 ? "s" : ""} ago`;
+      if (months >= 1) return `${months} month${months > 1 ? "s" : ""} ago`;
+      if (days >= 1) return `${days} day${days > 1 ? "s" : ""} ago`;
+      if (hours >= 1) return `${hours} hour${hours > 1 ? "s" : ""} ago`;
+      return `${mins} minute${mins > 1 ? "s" : ""} ago`;
+    }
+  } catch { return null; }
+}
+
+// Parse Factorio mod description: supports **bold**, *italic*, [url=...]text[/url],
+// [img=url], ## headings, --- separator, plain markdown-ish **bold** and bullet lists
+function formatDescriptionMd(text) {
+  if (!text) return "";
+  const lines = text.split("\n");
+  const out = [];
+  let inPara = false;
+  let inList = false;
+
+  const closePara = () => { if (inPara) { out.push("</p>"); inPara = false; } };
+  const closeList = () => { if (inList) { out.push("</ul>"); inList = false; } };
+
+  const inlineFormat = (s) => {
+    // escape HTML first
+    s = s
+      .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+    // BBcode [url=...]text[/url]
+    s = s.replace(/\[url=([^\]]+)\]([\s\S]*?)\[\/url\]/gi, (_, url, text) =>
+      `<a href="#" class="desc-link" data-action="open-external" data-val="${url.replace(/"/g,"&quot;")}">${text}</a>`);
+    // [img=url]
+    s = s.replace(/\[img=([^\]]+)\]/gi, (_, url) =>
+      `<img class="desc-img" src="${url.replace(/"/g,"&quot;")}" alt="" loading="lazy"/>`);
+    // **bold** or __bold__
+    s = s.replace(/\*\*(.+?)\*\*|__(.+?)__/g, (_, a, b) => `<strong>${a||b}</strong>`);
+    // *italic* or _italic_
+    s = s.replace(/(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)|(?<!_)_(?!_)(.+?)(?<!_)_(?!_)/g, (_, a, b) => `<em>${a||b}</em>`);
+    // `code`
+    s = s.replace(/`([^`]+)`/g, (_, c) => `<code class="desc-code">${c}</code>`);
+    // bare http/https links not in tags
+    s = s.replace(/(?<![">=])(https?:\/\/[^\s<>"]+)/g, url =>
+      `<a href="#" class="desc-link" data-action="open-external" data-val="${url.replace(/"/g,"&quot;")}">${url}</a>`);
+    return s;
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trimEnd();
+
+    // Heading ## or ###
+    if (/^#{1,3}\s+/.test(line)) {
+      closePara(); closeList();
+      const level = line.match(/^(#{1,3})/)[1].length;
+      const text = line.replace(/^#{1,3}\s+/, "");
+      out.push(`<h${level + 2} class="desc-heading">${inlineFormat(text)}</h${level + 2}>`);
+      continue;
+    }
+
+    // Horizontal rule
+    if (/^-{3,}$/.test(line.trim())) {
+      closePara(); closeList();
+      out.push(`<hr class="desc-hr"/>`);
+      continue;
+    }
+
+    // Bullet list
+    if (/^[*\-•]\s+/.test(line)) {
+      closePara();
+      if (!inList) { out.push("<ul class=\"desc-list\">"); inList = true; }
+      out.push(`<li>${inlineFormat(line.replace(/^[*\-•]\s+/, ""))}</li>`);
+      continue;
+    }
+
+    // Empty line = paragraph break
+    if (line.trim() === "") {
+      closePara(); closeList();
+      continue;
+    }
+
+    // Regular text
+    closeList();
+    if (!inPara) { out.push("<p>"); inPara = true; }
+    else out.push("<br>");
+    out.push(inlineFormat(line));
+  }
+  closePara(); closeList();
+  return out.join("");
+}
+
 function formatDescription(text) {
   return escapeHtml(text).replace(/\n\n/g,"</p><p>").replace(/\n/g,"<br>");
 }
