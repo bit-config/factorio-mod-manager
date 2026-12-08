@@ -36,15 +36,18 @@ jobs:
 
       - name: Bump version in package.json
         shell: bash
-        run: sed -i 's/"version": "[^"]*"/"version": "${{ steps.ver.outputs.value }}"/' package.json
+        run: |
+          sed -i 's/"version": "[^"]*"/"version": "${{ steps.ver.outputs.value }}"/' package.json
 
       - name: Bump version in tauri.conf.json
         shell: bash
-        run: sed -i 's/"version": "[^"]*"/"version": "${{ steps.ver.outputs.value }}"/' src-tauri/tauri.conf.json
+        run: |
+          sed -i 's/"version": "[^"]*"/"version": "${{ steps.ver.outputs.value }}"/' src-tauri/tauri.conf.json
 
       - name: Bump version in Cargo.toml
         shell: bash
-        run: sed -i '0,/^version = "[^"]*"/s//version = "${{ steps.ver.outputs.value }}"/' src-tauri/Cargo.toml
+        run: |
+          sed -i '0,/^version = "[^"]*"/s//version = "${{ steps.ver.outputs.value }}"/' src-tauri/Cargo.toml
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -78,4 +81,4 @@ jobs:
           releaseBody: "See commits for changes."
           releaseDraft: false
           prerelease: false
-          args: --bundles nsis,msi
+          args: "--bundles nsis,msi"
