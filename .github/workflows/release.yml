@@ -82,3 +82,13 @@ jobs:
           releaseDraft: false
           prerelease: false
           args: "--bundles nsis,msi"
+
+      - name: Delete old runs
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          gh api "repos/${{ github.repository }}/actions/workflows/release.yml/runs?per_page=100" \
+            --jq '.workflow_runs[] | select(.id != ($ENV.GITHUB_RUN_ID | tonumber)) | .id' \
+            | xargs -I{} gh api -X DELETE "repos/${{ github.repository }}/actions/runs/{}" 2>/dev/null || true
